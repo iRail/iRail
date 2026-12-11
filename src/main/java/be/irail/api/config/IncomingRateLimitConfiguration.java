@@ -16,9 +16,15 @@ class IncomingRateLimitConfiguration {
     private static final Logger log = LogManager.getLogger(IncomingRateLimitConfiguration.class);
 
     @Bean
+    IncomingRateLimitUsage incomingRateLimitUsage() {
+        return new IncomingRateLimitUsage();
+    }
+
+    @Bean
     ServletContextInitializer incomingRateLimit(
             @Value("${irail.http.limit-rpm-per-ip:${IRAIL_HTTP_LIMIT_RPM_PER_IP:0}}") int limit,
-            @Value("${irail.http.rate-limit-allowlist:${IRAIL_HTTP_RATE_LIMIT_ALLOWLIST:}}") String allowlist) {
+            @Value("${irail.http.rate-limit-allowlist:${IRAIL_HTTP_RATE_LIMIT_ALLOWLIST:}}") String allowlist,
+            IncomingRateLimitUsage usage) {
         if (limit < 0) {
             log.error("Invalid IRAIL_HTTP_LIMIT_RPM_PER_IP={}. Incoming rate limiting is disabled.", limit);
         }
@@ -28,7 +34,7 @@ class IncomingRateLimitConfiguration {
         }
 
         var registration = new FilterRegistrationBean<>(
-                new IncomingRateLimitFilter(limit, allowlist, Ticker.systemTicker()));
+                new IncomingRateLimitFilter(limit, allowlist, Ticker.systemTicker(), usage));
         registration.setName("incomingRateLimit");
         registration.addUrlPatterns("/*");
         registration.setDispatcherTypes(DispatcherType.REQUEST);

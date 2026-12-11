@@ -43,7 +43,7 @@ class IncomingRateLimitFilterTest {
     @Test
     void sharesTheQuotaAcrossRoutesAndReopensAtTheEndOfTheWindow() throws Exception {
         var ticker = new ManualTicker();
-        var filter = new IncomingRateLimitFilter(2, "", ticker);
+        var filter = new IncomingRateLimitFilter(2, "", ticker, new IncomingRateLimitUsage());
 
         assertEquals(204, send(filter, CLIENT_IP, "/v1/liveboard").getStatus());
         assertEquals(204, send(filter, CLIENT_IP, "/metrics/").getStatus());
@@ -63,7 +63,8 @@ class IncomingRateLimitFilterTest {
 
     @Test
     void enforcesSixtyRequestsDuringConcurrentTraffic() {
-        var filter = new IncomingRateLimitFilter(60, "", new ManualTicker());
+        var usage = new IncomingRateLimitUsage();
+        var filter = new IncomingRateLimitFilter(60, "", new ManualTicker(), usage);
 
         long accepted = IntStream.range(0, 100).parallel()
                 .filter(i -> send(filter, CLIENT_IP, "/").getStatus() == 204)
@@ -71,6 +72,7 @@ class IncomingRateLimitFilterTest {
 
         assertEquals(60, accepted);
         assertEquals(429, send(filter, CLIENT_IP, "/").getStatus());
+        assertEquals(Map.of(CLIENT_IP, 60L), usage.drainAcceptedRequestsByIp());
     }
 
     @Test
@@ -92,12 +94,19 @@ class IncomingRateLimitFilterTest {
             assertEquals(429, send(filter, CLIENT_IP, "/").getStatus());
             assertEquals(204, send(filter, "2001:db8::11", "/").getStatus());
             assertEquals(429, send(filter, "2001:0db8::11", "/").getStatus());
+
+            var usage = context.getBean(IncomingRateLimitUsage.class);
+            assertEquals(Map.of("192.0.2.10", 2L, "2001:db8::10", 2L, CLIENT_IP, 1L, "2001:db8::11", 1L),
+                    usage.drainAcceptedRequestsByIp());
+            assertEquals(204, send(filter, "192.0.2.10", "/").getStatus());
+            usage.logAcceptedRequests();
+            assertEquals(Map.of(), usage.drainAcceptedRequestsByIp());
         }
     }
 
     @Test
     void usesTheResolvedAddressEvenWhenTheForwardingHeaderClaimsAnExemption() {
-        var filter = new IncomingRateLimitFilter(1, "192.0.2.10", new ManualTicker());
+        var filter = new IncomingRateLimitFilter(1, "192.0.2.10", new ManualTicker(), new IncomingRateLimitUsage());
         assertEquals(204, send(filter, CLIENT_IP, "/").getStatus());
 
         var request = new MockHttpServletRequest("GET", "/");

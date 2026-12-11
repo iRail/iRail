@@ -26,12 +26,14 @@ final class IncomingRateLimitFilter extends HttpFilter {
     private final int limit;
     private final Set<String> allowlist;
     private final Ticker ticker;
+    private final IncomingRateLimitUsage usage;
     private final LoadingCache<String, RequestWindow> rateLimitWindowsByIp;
 
-    IncomingRateLimitFilter(int limit, String allowlist, Ticker ticker) {
+    IncomingRateLimitFilter(int limit, String allowlist, Ticker ticker, IncomingRateLimitUsage usage) {
         this.limit = limit;
         this.allowlist = parseAllowlist(allowlist);
         this.ticker = ticker;
+        this.usage = usage;
         rateLimitWindowsByIp = CacheBuilder.newBuilder()
                 .maximumSize(100_000)
                 .expireAfterAccess(Duration.ofMinutes(2))
@@ -44,14 +46,11 @@ final class IncomingRateLimitFilter extends HttpFilter {
             throws IOException, ServletException {
         String remoteAddress = request.getRemoteAddr();
         String ip = normalizeIp(remoteAddress);
-        if (ip != null && allowlist.contains(ip)) {
-            chain.doFilter(request, response);
-            return;
-        }
-
         String clientIp = ip != null ? ip : remoteAddress;
-        long retryAfter = rateLimitWindowsByIp.getUnchecked(clientIp).getWaitTimeUntilNextRequest(limit, ticker);
+        long retryAfter = ip != null && allowlist.contains(ip) ? 0
+                : rateLimitWindowsByIp.getUnchecked(clientIp).getWaitTimeUntilNextRequest(limit, ticker);
         if (retryAfter == 0) {
+            usage.recordAcceptedRequest(clientIp);
             chain.doFilter(request, response);
             return;
         }
