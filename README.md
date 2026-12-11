@@ -13,6 +13,71 @@ Native applications using the iRail API and created or supported by the iRail te
 
 API Documentation can be found at [https://docs.irail.be]().
 
+### JSON API v2
+
+Station identifiers are nine-digit strings with leading zeroes. Canonical vehicle identifiers use the form `IC537` or
+`BUS537`. The API uses
+Brussels local time for dates and times without an explicit offset. Use `lang` to select a response language.
+
+| Endpoint                           | Example                                                                         |
+|------------------------------------|---------------------------------------------------------------------------------|
+| Find stops by name                 | `/v2/stops?name=Antwerpen&lang=en`                                              |
+| Get a stop                         | `/v2/stops/008821006`                                                           |
+| Departures from a stop             | `/v2/stops/008821006/departures`                                                |
+| Arrivals at a stop                 | `/v2/stops/008821006/arrivals`                                                  |
+| Plan a journey                     | `/v2/journeys/008821006/008814001?departAt=2026-11-21T12:30`                    |
+| Resolve a vehicle and service date | `/v2/datedvehiclejourneys/lookup?vehicleRef=IC%20537&datetime=2026-11-22T00:15` |
+| Get a dated vehicle journey        | `/v2/datedvehiclejourneys/IC537/2026-11-21`                                     |
+| Get a dated train’s composition    | `/v2/datedvehiclejourneys/IC537/2026-11-21/composition`                         |
+
+Omit `name` to list all stops. A search with no matches returns an empty `stops` list.
+Journey planning accepts either `departAt` or `arriveBy` as an ISO 8601 date-time. Omit both to search for departures
+from the current time. Stop boards accept an optional ISO 8601 `datetime` query parameter.
+
+Vehicle lookup requires `vehicleRef` and an ISO 8601 `datetime`. It accepts references such as `IC537`, `537`, `IC 537`,
+and `BUS537`, and returns `vehicleId`, `journeyStartDate`, and the URL of the resolved journey. A run still in progress
+after midnight keeps its original service start date. Use that date in the journey and composition paths.
+
+A dated vehicle journey returns its identifier, service start date, and available direction information in
+`summary`. Station board calls, vehicle journey legs, and the composition endpoint include the same fields in
+`datedVehicleJourney`. A vehicle call can include an arrival, a departure, or both.
+
+When composition is available, `composition.segments` lists the formations in journey order. At a formation
+change, a station board arrival uses the incoming formation and a departure uses the outgoing formation.
+A journey leg can span several segments. For example, a response can include the following composition.
+
+```json
+{
+  "composition": {
+    "segments": [
+      {
+        "fromStationId": "008821006",
+        "toStationId": "008814001",
+        "units": [
+          {
+            "type": "M7",
+            "subtype": "M7B",
+            "seatsFirstClass": 0,
+            "seatsSecondClass": 64
+          }
+        ],
+        "statistics": {
+          "sampleCount": 12,
+          "p10": 6,
+          "median": 8,
+          "p90": 10
+        }
+      }
+    ]
+  }
+}
+```
+
+Historical statistics count passenger carriages for the same train and segment. They use the preceding eight weeks,
+grouping Monday–Thursday together and Friday, Saturday, and Sunday separately. Belgian public holidays are excluded
+from the baseline. A segment can contain statistics alone when its formation is unavailable. The dedicated
+composition endpoint also supplies the formation's source and available rolling-stock and facility details.
+
 ## Installation for development purposes ##
 
 * Step 1: Clone this repo

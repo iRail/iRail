@@ -1,7 +1,6 @@
 package be.irail.api.riv;
 
 import be.irail.api.db.OccupancyDao;
-import be.irail.api.db.OccupancyReport;
 import be.irail.api.db.Station;
 import be.irail.api.db.StationsDao;
 import be.irail.api.dto.*;
@@ -9,12 +8,9 @@ import be.irail.api.dto.result.VehicleJourneySearchResult;
 import be.irail.api.exception.upstream.UpstreamServerException;
 import be.irail.api.riv.requests.VehicleJourneyRequest;
 import com.fasterxml.jackson.databind.JsonNode;
-import org.jspecify.annotations.NonNull;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDate;
-import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.ExecutionException;
@@ -42,6 +38,13 @@ public class NmbsRivVehicleJourneyClient extends RivClient {
     public VehicleJourneySearchResult getDatedVehicleJourney(VehicleJourneyRequest request) throws ExecutionException {
         CachedData<JsonNode> cachedRawData = rivDataRepository.getVehicleJourneyData(request);
         return parseNmbsRawVehicleJourney(request, cachedRawData);
+    }
+
+    public VehicleJourneySearchResult getDatedVehicleJourney(JourneyWithOriginAndDestination journey, Language language)
+            throws ExecutionException {
+        var request = new VehicleJourneyRequest(journey.getVehicle().getId(), journey.tripStartDate().atStartOfDay(),
+                null, language);
+        return parseNmbsRawVehicleJourney(request, rivDataRepository.getVehicleJourneyData(request, journey));
     }
 
     private VehicleJourneySearchResult parseNmbsRawVehicleJourney(VehicleJourneyRequest request, CachedData<JsonNode> cachedRawData) {

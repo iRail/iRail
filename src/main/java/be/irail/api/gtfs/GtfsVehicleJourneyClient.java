@@ -43,16 +43,19 @@ public class GtfsVehicleJourneyClient {
         if (vehicleWithOriginAndDestination.isEmpty()) {
             throw new JourneyNotFoundException(request.vehicleId(), request.dateTime(), "Vehicle not found in GTFS data");
         }
+        return getDatedVehicleJourney(vehicleWithOriginAndDestination.get(), request.language());
+    }
+
+    public VehicleJourneySearchResult getDatedVehicleJourney(JourneyWithOriginAndDestination journey, Language language) {
         GtfsInMemoryDao staticDao = GtfsInMemoryDao.getInstance();
         GtfsRtInMemoryDao rtDao = GtfsRtInMemoryDao.getInstance();
-        JourneyWithOriginAndDestination journey = vehicleWithOriginAndDestination.get();
         String tripId = journey.getTripId();
         Trip trip = staticDao.getTrip(tripId);
         Route route = staticDao.getRoute(trip.routeId());
         LocalDate startDate = journey.tripStartDate();
 
         Vehicle vehicle = journey.getVehicle();
-        List<StopTime> stopTimesForTrip = GtfsInMemoryDao.getInstance().getStopTimesForTrip(tripId);
+        List<StopTime> stopTimesForTrip = staticDao.getStopTimesForTrip(tripId);
         List<DepartureAndArrival> stops = new ArrayList<>();
 
         boolean isCanceled = rtDao.isCanceled(tripId, startDate);
@@ -79,8 +82,8 @@ public class GtfsVehicleJourneyClient {
             Station station = hafasStationId == null ? null : stationsDao.getStationFromId(hafasStationId);
             Stop gtfsStation = parentStationId == null ? platform : staticDao.getStop(parentStationId);
             StationDto stationDto = station != null
-                    ? station.toDto(request.language())
-                    : gtfsStationDto(gtfsStation != null ? gtfsStation : platform, hafasStationId, request.language());
+                    ? station.toDto(language)
+                    : gtfsStationDto(gtfsStation != null ? gtfsStation : platform, hafasStationId, language);
 
             DepartureOrArrival arrival = new DepartureOrArrival();
             arrival.setStation(stationDto);

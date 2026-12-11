@@ -7,6 +7,7 @@ import com.codahale.metrics.Meter;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.google.common.util.concurrent.UncheckedExecutionException;
+import jakarta.ws.rs.NotAcceptableException;
 import jakarta.ws.rs.NotFoundException;
 import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.core.Response;
@@ -60,6 +61,9 @@ public class IrailExceptionMapper implements ExceptionMapper<Throwable> {
             // Dont print a stacktrace for 404
             notFoundMeter.mark();
             return getJsonResponse(404, new ExceptionDto(exception.getMessage(), exception));
+        }
+        if (throwable instanceof NotAcceptableException) {
+            return Response.status(Response.Status.NOT_ACCEPTABLE).build();
         }
         log.error("Exception occurred during HTTP request: {}", throwable.getMessage(), throwable);
         exceptionMeter.mark();

@@ -19,6 +19,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -37,7 +38,13 @@ public class NmbsRivCompositionClient {
     private final StationsDao stationsDao;
     private final NmbsRivRawDataRepository rivRawDataRepository;
 
-    private final Cache<Vehicle, VehicleCompositionSearchResult> cache = CacheBuilder.newBuilder()
+    private record DatedTrain(String id, LocalDate serviceDate) {
+        static DatedTrain from(Vehicle vehicle) {
+            return new DatedTrain(vehicle.getId(), vehicle.getJourneyStartDate());
+        }
+    }
+
+    private final Cache<DatedTrain, VehicleCompositionSearchResult> cache = CacheBuilder.newBuilder()
             .maximumSize(2000)
             .expireAfterWrite(30, TimeUnit.MINUTES)
             .build();
@@ -50,28 +57,34 @@ public class NmbsRivCompositionClient {
         this.rivRawDataRepository = rivRawDataRepository;
     }
 
+    public VehicleCompositionSearchResult getCachedComposition(Vehicle journey) {
+        return cache.getIfPresent(DatedTrain.from(journey));
+    }
+
     public VehicleCompositionSearchResult getComposition(Vehicle journey) throws ExecutionException {
         try {
-            return cache.get(journey, () -> {
+            return cache.get(DatedTrain.from(journey), () -> {
                 log.info("Fetching composition for vehicle {} from NMBS", journey.getId());
-                Optional<JourneyWithOriginAndDestination> journeyWithOriginAndDestination = GtfsInMemoryDao.getInstance().getVehicleWithOriginAndDestination(
-                        journey.getNumber(),
-                        journey.getJourneyStartDate().atStartOfDay()
-                );
+                var gtfs = GtfsInMemoryDao.getInstance();
+                Optional<JourneyWithOriginAndDestination> journeyWithOriginAndDestination = gtfs == null
+                        ? Optional.empty() : gtfs.getVehicleOnServiceDate(journey.getNumber(), journey.getJourneyStartDate());
 
                 if (journeyWithOriginAndDestination.isEmpty()) {
                     throw new JourneyNotFoundException(journey.getId(), journey.getJourneyStartDate(), "Composition is only available from vehicle start. Vehicle is not active on the given date.");
                 }
 
+                var trip = journeyWithOriginAndDestination.get();
+                String from = Stop.getHafasId(trip.getOriginStopId());
+                String to = Stop.getHafasId(trip.getDestinationStopId());
+                if (from == null || to == null) {
+                    throw new CompositionNotFoundException(journey.getId(), journey.getJourneyStartDate());
+                }
                 CachedData<JsonNode> cachedData = rivRawDataRepository.getVehicleCompositionData(
-                        String.valueOf(journey.getNumber()),
-                        Stop.getHafasId(journeyWithOriginAndDestination.get().getOriginStopId()),
-                        Stop.getHafasId(journeyWithOriginAndDestination.get().getDestinationStopId()),
-                        journey.getJourneyStartDate()
-                );
+                        String.valueOf(journey.getNumber()), from, to, journey.getJourneyStartDate());
 
                 JsonNode json = cachedData.getValue();
-                JsonNode compositionData = json.has("lastPlanned") ? json.get("lastPlanned") : json.get("commercialPlanned");
+                JsonNode compositionData = json.path("lastPlanned").isEmpty()
+                        ? json.path("commercialPlanned") : json.path("lastPlanned");
 
                 if (compositionData == null || !compositionData.isArray()) {
                     throw new CompositionNotFoundException(journey.getName(), journey.getJourneyStartDate());
@@ -80,7 +93,7 @@ public class NmbsRivCompositionClient {
                 List<TrainComposition> segments = new ArrayList<>();
                 for (JsonNode segmentNode : compositionData) {
                     JsonNode materialUnits = segmentNode.get("materialUnits");
-                    if (materialUnits != null && materialUnits.isArray() && materialUnits.size() > 1) {
+                    if (materialUnits != null && materialUnits.isArray() && !materialUnits.isEmpty()) {
                         try {
                             segments.add(parseOneSegmentWithCompositionData(journey, segmentNode));
                         } catch (Exception e) {
@@ -101,8 +114,11 @@ public class NmbsRivCompositionClient {
     }
 
     private TrainComposition parseOneSegmentWithCompositionData(Vehicle vehicle, JsonNode segmentNode) {
-        Station origin = stationsDao.getStationFromId("00" + segmentNode.get("ptCarFrom").get("uicCode").asText());
-        Station destination = stationsDao.getStationFromId("00" + segmentNode.get("ptCarTo").get("uicCode").asText());
+        Station origin = stationsDao.getStationFromId(segmentNode.get("ptCarFrom").get("uicCode").asText());
+        Station destination = stationsDao.getStationFromId(segmentNode.get("ptCarTo").get("uicCode").asText());
+        if (origin == null || destination == null) {
+            throw new IllegalArgumentException("Composition segment references an unknown station");
+        }
 
         String source = segmentNode.get("confirmedBy").asText();
         List<TrainCompositionUnit> units = parseCompositionData(segmentNode.get("materialUnits"));

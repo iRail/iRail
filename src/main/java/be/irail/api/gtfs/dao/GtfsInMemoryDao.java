@@ -199,15 +199,27 @@ public class GtfsInMemoryDao {
     }
 
     public Optional<JourneyWithOriginAndDestination> getVehicleWithOriginAndDestination(int journeyNumber, LocalDateTime date) throws JourneyNotFoundException {
+        return findVehicle(journeyNumber, date.toLocalDate(), shouldConsiderTrainsFromPreviousServiceDaysForQuery(date), null);
+    }
+
+    public Optional<JourneyWithOriginAndDestination> getVehicleOnServiceDate(int journeyNumber, LocalDate date) {
+        return getVehicleOnServiceDate(journeyNumber, date, null);
+    }
+
+    public Optional<JourneyWithOriginAndDestination> getVehicleOnServiceDate(int journeyNumber, LocalDate date, String vehicleType) {
+        return findVehicle(journeyNumber, date, false, vehicleType);
+    }
+
+    private Optional<JourneyWithOriginAndDestination> findVehicle(int journeyNumber, LocalDate date,
+                                                                  boolean considerPreviousDay, String vehicleType) {
         try {
-            return cache.get(new JourneyNumberAndDate(journeyNumber, date.toLocalDate()), () -> {
-                // By forcing a number to be passed, we ensure the type is stripped away
+            return cache.get(new JourneyNumberAndDate(journeyNumber, date, considerPreviousDay, vehicleType), () -> {
                 List<Trip> trips = getTripsByJourneyNumber(journeyNumber);
                 List<JourneyWithOriginAndDestination> matches = new ArrayList<>();
                 // TODO if a time is specified, should the time take precedence to find the correct train "right now"?
-                if (shouldConsiderTrainsFromPreviousServiceDaysForQuery(date)) {
+                if (considerPreviousDay) {
                     log.debug("Considering trains from previous service days for journey {} on {}", journeyNumber, date);
-                    LocalDate yesterday = date.toLocalDate().minusDays(1);
+                    LocalDate yesterday = date.minusDays(1);
                     for (Trip trip : trips) {
                         if (!calendarDatesByServiceId.get(trip.serviceId()).contains(yesterday)) {
                             continue;
@@ -227,12 +239,12 @@ public class GtfsInMemoryDao {
                         }
 
                         Route route = routes.get(trip.routeId());
-                        String vehicleType = (route != null) ? route.shortName() : "";
+                        String routeType = (route != null) ? route.shortName() : "";
                         log.info("Found trip start and end station for trip {} on day before", journeyNumber);
                         matches.add(new JourneyWithOriginAndDestination(
                                         yesterday,
                                         trip.id(),
-                                        vehicleType,
+                                routeType,
                                         journeyNumber,
                                         first.stopId(),
                                         first.departureOffsetSeconds(),
@@ -250,7 +262,7 @@ public class GtfsInMemoryDao {
 
                 List<JourneyWithOriginAndDestination> possibleMatches = new ArrayList<>();
                 for (Trip trip : trips) {
-                    LocalDate activeDate = date.toLocalDate();
+                    LocalDate activeDate = date;
                     if (calendarDatesByServiceId.get(trip.serviceId()).contains(activeDate)) {
                         List<StopTime> stopTimes = stopTimesByTripId.get(trip.id());
                         if (stopTimes.isEmpty()) {
@@ -261,12 +273,15 @@ public class GtfsInMemoryDao {
                         StopTime last = stopTimes.getLast();
 
                         Route route = routes.get(trip.routeId());
-                        String vehicleType = (route != null) ? route.shortName() : "";
+                        String routeType = (route != null) ? route.shortName() : "";
+                        if (vehicleType != null && !vehicleType.equalsIgnoreCase(routeType)) {
+                            continue;
+                        }
 
                         possibleMatches.add(new JourneyWithOriginAndDestination(
                                         activeDate,
                                         trip.id(),
-                                        vehicleType,
+                                routeType,
                                         journeyNumber,
                                         first.stopId(),
                                         first.departureOffsetSeconds(),
@@ -391,7 +406,8 @@ public class GtfsInMemoryDao {
         return results;
     }
 
-    private record JourneyNumberAndDate(int journeyNumber, LocalDate date) {
+    private record JourneyNumberAndDate(int journeyNumber, LocalDate date, boolean considerPreviousDay,
+                                        String vehicleType) {
     }
 
     public record CallAtStop(Route route, Trip trip, Stop platform, LocalDate startDate, StopTime stopTime,

@@ -7,10 +7,7 @@ import be.irail.api.exception.IrailConfigurationException;
 import be.irail.api.exception.IrailHttpException;
 import be.irail.api.exception.notfound.JourneyNotFoundException;
 import be.irail.api.exception.notfound.JourneyPlanNotFoundException;
-import be.irail.api.exception.upstream.UpstreamRateLimitException;
-import be.irail.api.exception.upstream.UpstreamServerException;
-import be.irail.api.exception.upstream.UpstreamServerParameterException;
-import be.irail.api.exception.upstream.UpstreamServerUnavailableException;
+import be.irail.api.exception.upstream.*;
 import be.irail.api.gtfs.dao.GtfsInMemoryDao;
 import be.irail.api.gtfs.dao.GtfsRtInMemoryDao;
 import be.irail.api.gtfs.reader.models.Stop;
@@ -36,7 +33,9 @@ import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
@@ -46,6 +45,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 
 /**
  * Repository for fetching raw data from the NMBS RIV (Mobile) API.
@@ -127,13 +127,28 @@ public class NmbsRivRawDataRepository {
     }
 
     public CachedData<JsonNode> getVehicleJourneyData(VehicleJourneyRequest request) throws ExecutionException {
+        int journeyNumber = VehicleIdTools.extractTrainNumber(request.vehicleId());
+        var key = new JourneyDetailRefKey(journeyNumber, request.dateTime().toLocalDate(), null);
+        return getVehicleJourneyData(request, key, () -> getJourneyDetailRef(journeyNumber, request));
+    }
+
+    CachedData<JsonNode> getVehicleJourneyData(VehicleJourneyRequest request, JourneyWithOriginAndDestination journey)
+            throws ExecutionException {
+        var key = new JourneyDetailRefKey(journey.vehicleNumber(), journey.tripStartDate(), journey.tripId());
+        return getVehicleJourneyData(request, key, () -> {
+            try (var timer = rivVehicleJourneyDetailRefTimer.time()) {
+                return getJourneyDetailRef(request, journey);
+            }
+        });
+    }
+
+    private CachedData<JsonNode> getVehicleJourneyData(VehicleJourneyRequest request, JourneyDetailRefKey cacheKey,
+                                                       Supplier<String> findReference) throws ExecutionException {
         try (var timer = rivVehicleJourneyTimer.time()) {
             String language = request.language() != null ? request.language().name() : "en";
-            int journeyNumber = VehicleIdTools.extractTrainNumber(request.vehicleId());
-            var cacheKey = new JourneyDetailRefKey(journeyNumber, request.dateTime().toLocalDate());
 
             Optional<String> journeyDetailRef = journeyDetailRefCache.get(cacheKey,
-                    () -> Optional.ofNullable(getJourneyDetailRef(journeyNumber, request))
+                    () -> Optional.ofNullable(findReference.get())
             );
             String journeyDetailRefValue = journeyDetailRef
                     .orElseThrow(() -> new JourneyNotFoundException(request.vehicleId(), request.dateTime().toLocalDate(), "JourneyDetailRef not found"));
@@ -144,7 +159,7 @@ public class NmbsRivRawDataRepository {
                 log.warn("JourneyDetailRef {} is no longer valid, fetching new one", journeyDetailRefValue);
                 journeyDetailRefCache.invalidate(cacheKey);
                 journeyDetailRef = journeyDetailRefCache.get(cacheKey,
-                        () -> Optional.ofNullable(getJourneyDetailRef(journeyNumber, request))
+                        () -> Optional.ofNullable(findReference.get())
                 );
                 journeyDetailRefValue = journeyDetailRef
                         .orElseThrow(() -> new JourneyNotFoundException(request.vehicleId(), request.dateTime().toLocalDate(), "JourneyDetailRef not found"));
@@ -169,40 +184,38 @@ public class NmbsRivRawDataRepository {
                 log.debug("Could not find vehicle {} in GTFS data for date {}", journeyNumber, request.dateTime());
                 return null;
             }
-            if (optVehicle.get().getJourneyType().equals("BUS")) {
-                // Dont even attempt to make a request
-                log.debug("Cannot get journey detail ref for bus traffic, this doesn't work in the NMBS app either");
-                return null;
-            }
+            return getJourneyDetailRef(request, optVehicle.get());
+        }
+    }
 
-            JourneyWithOriginAndDestination vehicle = optVehicle.get();
-            if (GtfsRtInMemoryDao.getInstance().isCanceled(vehicle.tripId(), vehicle.tripStartDate())) {
-                log.info("Vehicle {} on {} is cancelled, cannot retrieve journey detail ref", vehicle.tripId(), request.dateTime());
-                return null;
-            }
+    private String getJourneyDetailRef(VehicleJourneyRequest request, JourneyWithOriginAndDestination vehicle) {
+        if ("BUS".equals(vehicle.getJourneyType())) {
+            log.debug("Cannot get journey detail ref for bus traffic, this doesn't work in the NMBS app either");
+            return null;
+        }
+        if (GtfsRtInMemoryDao.getInstance().isCanceled(vehicle.tripId(), vehicle.tripStartDate())) {
+            log.info("Vehicle {} on {} is cancelled, cannot retrieve journey detail ref", vehicle.tripId(), request.dateTime());
+            return null;
+        }
 
-            String journeyDetailRef;
-            if (vehicle.tripStartDate().isBefore(LocalDate.now())) {
-                // Fix for NMBS ignoring date parameter, a bug present in their own app as well
-                journeyDetailRef = findVehicleJourneyRefPastMidnight(request, vehicle);
-            } else {
-                journeyDetailRef = queryVehicleJourneyRef(vehicle, LocalTime.ofSecondOfDay(vehicle.getOriginDepartureTimeOffset() % 86400));
-                // If not found, the journey might have been partially cancelled. Try alternative segments.
-                if (journeyDetailRef == null) {
-                    journeyDetailRef = getJourneyDetailRefAlt(request, vehicle);
-                }
-            }
-
-
-            if (journeyDetailRef != null) {
-                log.debug("Found journey detail ref: '{}' between {} and {}",
-                        journeyDetailRef, vehicle.getOriginStopId(), vehicle.getDestinationStopId());
-                return journeyDetailRef;
-            } else {
-                log.warn("Failed to find journey ref for {}", request.vehicleId());
-                return null;
+        String journeyDetailRef;
+        if (vehicle.tripStartDate().isBefore(LocalDate.now())) {
+            // Fix for NMBS ignoring date parameter, a bug present in their own app as well
+            journeyDetailRef = findVehicleJourneyRefPastMidnight(request, vehicle);
+        } else {
+            journeyDetailRef = queryVehicleJourneyRef(vehicle, LocalTime.ofSecondOfDay(vehicle.getOriginDepartureTimeOffset() % 86400));
+            // If not found, the journey might have been partially cancelled. Try alternative segments.
+            if (journeyDetailRef == null) {
+                journeyDetailRef = getJourneyDetailRefAlt(request, vehicle);
             }
         }
+        if (journeyDetailRef == null) {
+            log.warn("Failed to find journey ref for {}", request.vehicleId());
+        } else {
+            log.debug("Found journey detail ref: '{}' between {} and {}",
+                    journeyDetailRef, vehicle.getOriginStopId(), vehicle.getDestinationStopId());
+        }
+        return journeyDetailRef;
     }
 
     /**
@@ -251,6 +264,9 @@ public class NmbsRivRawDataRepository {
      */
     private String findVehicleJourneyRefPastMidnight(VehicleJourneyRequest request, JourneyWithOriginAndDestination vehicle) {
         List<JourneyWithOriginAndDestination> alternatives = GtfsInMemoryDao.getInstance().getAlternativeVehicleWithOriginAndDestination(vehicle);
+        if (alternatives.isEmpty()) {
+            return null;
+        }
         int i = 0;
         JourneyWithOriginAndDestination alt = alternatives.getLast(); // Search between the last two stops
         log.debug("Searching for vehicle {} using alternative segments: {} - {}, {}", request.vehicleId(), alt.getOriginStopId(), alt.getDestinationStopId(), i);
@@ -302,10 +318,16 @@ public class NmbsRivRawDataRepository {
         params.put("FromToAreUicCodes", "true");
         params.put("IncludeMaterialInfo", "true");
         return makeApiCallToMobileRivApi(
-                "https://mobile-riv.api.belgianrail.be/api/v1/commercialtraincompositionsbetweenptcars", params);
+                "https://mobile-riv.api.belgianrail.be/api/v1/commercialtraincompositionsbetweenptcars", params,
+                Duration.ofSeconds(5));
     }
 
     private CachedData<JsonNode> makeApiCallToMobileRivApi(String endpoint, Map<String, String> parameters) {
+        return makeApiCallToMobileRivApi(endpoint, parameters, null);
+    }
+
+    private CachedData<JsonNode> makeApiCallToMobileRivApi(String endpoint, Map<String, String> parameters,
+                                                           Duration timeout) {
         StringBuilder urlBuilder = new StringBuilder(endpoint).append("?");
         parameters.forEach((k, v) -> urlBuilder
                 .append(URLEncoder.encode(k, StandardCharsets.UTF_8))
@@ -319,7 +341,7 @@ public class NmbsRivRawDataRepository {
         String url = urlBuilder.toString();
         try {
             return cache.get(url, () -> {
-                String response = fetchRateLimitedRivResponse(url);
+                String response = fetchRateLimitedRivResponse(url, timeout);
 
                 // Check for timeout response before parsing as JSON
                 if (response.startsWith("{\"exception\":\"Hacon response time exceeded the defined timeout")) {
@@ -343,7 +365,7 @@ public class NmbsRivRawDataRepository {
         }
     }
 
-    private String fetchRateLimitedRivResponse(String url) {
+    private String fetchRateLimitedRivResponse(String url, Duration timeout) {
         if (rivHttpRequestTimer.getOneMinuteRate() > rateLimit) {
             log.warn("Upstream rate limit exceeded. Current rate {}", rivHttpRequestTimer.getCount());
             throw new UpstreamRateLimitException();
@@ -354,6 +376,9 @@ public class NmbsRivRawDataRepository {
                     .uri(URI.create(url))
                     .header("Accept", "application/json")
                     .header("x-api-key", apiKey);
+            if (timeout != null) {
+                builder.timeout(timeout);
+            }
 
             if (apiKey == null || apiKey.isEmpty()) {
                 throw new IrailConfigurationException("API key is required for NMBS RIV requests");
@@ -378,8 +403,12 @@ public class NmbsRivRawDataRepository {
                 throw new UpstreamServerException("Upstream server error: " + response.statusCode() + "\nBody: '" + body + "'");
             }
             return body;
-        } catch (IOException | InterruptedException e) {
+        } catch (HttpTimeoutException e) {
+            throw new UpstreamServerTimeoutException();
+        } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+            throw new UpstreamServerException("Failed to fetch data from NMBS", e);
+        } catch (IOException e) {
             throw new UpstreamServerException("Failed to fetch data from NMBS", e);
         }
     }
@@ -419,7 +448,7 @@ public class NmbsRivRawDataRepository {
      * @param journeyDetailRef The discovered reference
      */
     public void cacheDiscoveredJourneyReference(int journeyNumber, LocalDate journeyStartDate, String journeyDetailRef) {
-        JourneyDetailRefKey key = new JourneyDetailRefKey(journeyNumber, journeyStartDate);
+        JourneyDetailRefKey key = new JourneyDetailRefKey(journeyNumber, journeyStartDate, null);
         //noinspection OptionalAssignedToNull , the optional<String> is the generic, but can still be null in this particular case
         if (journeyDetailRefCache.getIfPresent(key) == null) {
             journeyRefDiscoveryMeter.mark(); // Keep track of how useful this is
@@ -428,6 +457,6 @@ public class NmbsRivRawDataRepository {
         }
     }
 
-    private record JourneyDetailRefKey(int journeyNumber, LocalDate journeyStartDate) {
+    private record JourneyDetailRefKey(int journeyNumber, LocalDate journeyStartDate, String tripId) {
     }
 }

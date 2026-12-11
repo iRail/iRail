@@ -1,104 +1,58 @@
 package be.irail.api.db;
 
+import java.time.LocalDate;
+import java.time.MonthDay;
+import java.util.List;
+import java.util.Set;
+
 /**
- * Statistical data about historical train compositions for a specific journey.
- * Aggregates information like the most probable length and material type.
+ * Passenger-carriage counts observed on comparable service days.
  */
-public class CompositionStatistics {
-    private final int numberOfRecords;
-    private final int medianProbableLength;
-    private final int mostProbableLength;
-    private final int mostProbableLengthOccurrence;
-    private final String mostProbableType;
-    private final int mostProbableTypeOccurrence;
+public record CompositionStatistics(int sampleCount, int p10, double median, int p90) {
+    private static final Set<MonthDay> FIXED_HOLIDAYS = Set.of(
+            MonthDay.of(1, 1), MonthDay.of(5, 1), MonthDay.of(7, 21), MonthDay.of(8, 15),
+            MonthDay.of(11, 1), MonthDay.of(11, 11), MonthDay.of(12, 25));
 
-    /**
-     * Constructs a new CompositionStatistics instance.
-     *
-     * @param numberOfRecords total number of records analyzed
-     * @param medianProbableLength the median length across records
-     * @param mostProbableLength the length that occurs most frequently
-     * @param mostProbableLengthOccurrence frequency of the most probable length
-     * @param mostProbableType the material type that occurs most frequently
-     * @param mostProbableTypeOccurrence frequency of the most probable type
-     */
-    public CompositionStatistics(
-        int numberOfRecords,
-        int medianProbableLength,
-        int mostProbableLength,
-        int mostProbableLengthOccurrence,
-        String mostProbableType,
-        int mostProbableTypeOccurrence
-    ) {
-        this.numberOfRecords = numberOfRecords;
-        this.medianProbableLength = medianProbableLength;
-        this.mostProbableLength = mostProbableLength;
-        this.mostProbableLengthOccurrence = mostProbableLengthOccurrence;
-        this.mostProbableType = mostProbableType;
-        this.mostProbableTypeOccurrence = mostProbableTypeOccurrence;
+    static CompositionStatistics fromCounts(List<Integer> counts) {
+        var sorted = counts.stream().sorted().toList();
+        int size = sorted.size();
+        double median = (sorted.get((size - 1) / 2) + sorted.get(size / 2)) / 2.0;
+        return new CompositionStatistics(size, nearestRank(sorted, 0.10), median, nearestRank(sorted, 0.90));
     }
 
-    /**
-     * Gets the total number of historical records found.
-     * @return the number of records
-     */
-    public int getNumberOfRecords() {
-        return this.numberOfRecords;
+    static boolean includes(LocalDate serviceDate, LocalDate cutoff, LocalDate sampleDate) {
+        return !sampleDate.isBefore(cutoff.minusWeeks(8)) && sampleDate.isBefore(cutoff)
+                && dayGroup(serviceDate) == dayGroup(sampleDate) && !isHoliday(sampleDate);
     }
 
-    /**
-     * Gets the median length found in historical data.
-     * @return the median length
-     */
-    public int getMedianProbableLength() {
-        return this.medianProbableLength;
+    private static int dayGroup(LocalDate date) {
+        return Math.max(4, date.getDayOfWeek().getValue());
     }
 
-    /**
-     * Gets the length that occurs most frequently.
-     * @return the most probable length
-     */
-    public int getMostProbableLength() {
-        return this.mostProbableLength;
+    static boolean isHoliday(LocalDate date) {
+        if (FIXED_HOLIDAYS.contains(MonthDay.from(date))) {
+            return true;
+        }
+        long daysFromEaster = date.toEpochDay() - easterSunday(date.getYear()).toEpochDay();
+        return daysFromEaster == 1 || daysFromEaster == 39 || daysFromEaster == 50;
     }
 
-    /**
-     * Gets how many times the most probable length was observed.
-     * @return the occurrence count
-     */
-    public int getMostProbableLengthOccurrence() {
-        return this.mostProbableLengthOccurrence;
+    private static int nearestRank(List<Integer> sorted, double percentile) {
+        return sorted.get((int) Math.ceil(percentile * sorted.size()) - 1);
     }
 
-    /**
-     * Gets the material type that occurs most frequently.
-     * @return the most probable material type
-     */
-    public String getMostProbableType() {
-        return this.mostProbableType;
-    }
-
-    /**
-     * Gets how many times the most probable material type was observed.
-     * @return the occurrence count
-     */
-    public int getMostProbableTypeOccurrence() {
-        return this.mostProbableTypeOccurrence;
-    }
-
-    /**
-     * Gets the starting station ID for these statistics.
-     * @return the origin station ID
-     */
-    public String getFromStationId() {
-        return "0"; // TODO: implement
-    }
-
-    /**
-     * Gets the end station ID for these statistics.
-     * @return the destination station ID
-     */
-    public String getToStationId() {
-        return "0"; // TODO: implement
+    private static LocalDate easterSunday(int year) {
+        // Gregorian computus (Meeus/Jones/Butcher).
+        int cycle = year % 19;
+        int century = year / 100;
+        int yearInCentury = year % 100;
+        int leapCorrection = century - century / 4;
+        int moonCorrection = (century - (century + 8) / 25 + 1) / 3;
+        int paschalMoon = (19 * cycle + leapCorrection - moonCorrection + 15) % 30;
+        int weekdayCorrection = (32 + 2 * (century % 4) + 2 * (yearInCentury / 4)
+                - paschalMoon - yearInCentury % 4) % 7;
+        int exception = (cycle + 11 * paschalMoon + 22 * weekdayCorrection) / 451;
+        int date = paschalMoon + weekdayCorrection - 7 * exception + 114;
+        return LocalDate.of(year, date / 31, date % 31 + 1);
     }
 }

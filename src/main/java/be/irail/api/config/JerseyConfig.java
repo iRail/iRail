@@ -1,7 +1,11 @@
 package be.irail.api.config;
 
-import be.irail.api.controllers.*;
+import be.irail.api.controllers.HomeRedirectController;
+import be.irail.api.controllers.LegacyRedirectController;
+import be.irail.api.controllers.OccupancyReportController;
+import be.irail.api.controllers.StatusController;
 import be.irail.api.controllers.v1.*;
+import be.irail.api.controllers.v2.*;
 import be.irail.api.exception.IrailExceptionMapper;
 import org.glassfish.jersey.server.ResourceConfig;
 import org.springframework.context.annotation.Configuration;
@@ -28,7 +32,11 @@ public class JerseyConfig extends ResourceConfig {
         register(LegacyRedirectController.class);
         register(OccupancyReportController.class);
 
-        register(V2Controller.class);
+        register(StopsV2Controller.class);
+        register(StationBoardV2Controller.class);
+        register(JourneyPlanningV2Controller.class);
+        register(DatedVehicleJourneyV2Controller.class);
+        register(CompositionV2Controller.class);
         register(HomeRedirectController.class);
         register(StatusController.class);
         register(IrailExceptionMapper.class);
