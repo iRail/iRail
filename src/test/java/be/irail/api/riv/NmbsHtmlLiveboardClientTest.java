@@ -1,15 +1,20 @@
 package be.irail.api.riv;
 
 import be.irail.api.InMemoryTest;
+import be.irail.api.controllers.v1.LiveboardV1Controller;
 import be.irail.api.db.OccupancyDao;
 import be.irail.api.db.Station;
 import be.irail.api.db.StationsDao;
 import be.irail.api.dto.*;
 import be.irail.api.gtfs.dao.GtfsInMemoryDao;
 import be.irail.api.riv.requests.LiveboardRequest;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.ws.rs.core.Response;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestReporter;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
@@ -17,16 +22,19 @@ import javax.sql.DataSource;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.temporal.TemporalAdjusters;
 import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.*;
 
 class NmbsHtmlLiveboardClientTest extends InMemoryTest {
 
@@ -122,6 +130,32 @@ class NmbsHtmlLiveboardClientTest extends InMemoryTest {
         assertFalse(stops.get(1).getPlatform().hasChanged());
         assertEquals("?", stops.get(47).getPlatform().getDesignation());
         assertFalse(stops.get(47).getPlatform().hasChanged());
+    }
+
+    @Test
+    @EnabledIfSystemProperty(named = "test.liveboard.upstream", matches = "true")
+    void servesBrusselsSouthWednesdayDeparturesOutsideRivWindow(TestReporter reporter) throws Exception {
+        LocalDateTime now = LocalDateTime.now();
+        LocalDate lastWednesday = now.toLocalDate().with(TemporalAdjusters.previous(DayOfWeek.WEDNESDAY));
+        LocalDate nextWednesday = now.toLocalDate().with(TemporalAdjusters.next(DayOfWeek.WEDNESDAY));
+        assumeTrue(nextWednesday.atTime(10, 0).isAfter(now.plusDays(3)),
+                "Next Wednesday at 10:00 must be outside the RIV window");
+
+        NmbsRivLiveboardClient rivClient = mock(NmbsRivLiveboardClient.class);
+        LiveboardV1Controller controller = new LiveboardV1Controller(rivClient, client, stationsDao);
+        DateTimeFormatter dateFormat = DateTimeFormatter.ofPattern("ddMMyy");
+        ObjectMapper mapper = new ObjectMapper();
+
+        for (LocalDate date : List.of(lastWednesday, nextWednesday)) {
+            try (Response response = controller.getLiveboard(
+                    "008814001", null, date.format(dateFormat), "1000", "departure", "nl", "json")) {
+                assertEquals(200, response.getStatus());
+                int rows = mapper.readTree((String) response.getEntity()).at("/departures/departure").size();
+                reporter.publishEntry(date.toString(), Integer.toString(rows));
+                assertTrue(rows > 10, () -> date + " at 10:00 returned " + rows + " departures");
+            }
+        }
+        verifyNoInteractions(rivClient);
     }
 
     private String readTestFile(String filename) throws IOException {

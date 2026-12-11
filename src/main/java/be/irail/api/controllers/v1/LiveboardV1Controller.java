@@ -11,6 +11,7 @@ import be.irail.api.exception.request.BadRequestException;
 import be.irail.api.exception.request.RequestedStopNotFoundException;
 import be.irail.api.legacy.DataRoot;
 import be.irail.api.legacy.LiveboardV1Converter;
+import be.irail.api.riv.NmbsHtmlLiveboardClient;
 import be.irail.api.riv.NmbsRivLiveboardClient;
 import be.irail.api.riv.requests.LiveboardRequest;
 import be.irail.api.util.RequestParser;
@@ -44,15 +45,19 @@ public class LiveboardV1Controller extends V1Controller {
 
     private static final Logger log = LoggerFactory.getLogger(LiveboardV1Controller.class);
 
-    private final NmbsRivLiveboardClient liveboardClient;
+    private final NmbsRivLiveboardClient rivLiveboardClient;
+    private final NmbsHtmlLiveboardClient htmlLiveboardClient;
     private final StationsDao stationsDao;
     private final LoadingCache<LiveboardRequest, DataRoot> cache;
     private final LiveboardLoader loader;
 
     @Autowired
-    public LiveboardV1Controller(NmbsRivLiveboardClient liveboardClient, StationsDao stationsDao) {
+    public LiveboardV1Controller(NmbsRivLiveboardClient rivLiveboardClient,
+                                 NmbsHtmlLiveboardClient htmlLiveboardClient,
+                                 StationsDao stationsDao) {
         log.info("Initializing Liveboard V1 controller");
-        this.liveboardClient = liveboardClient;
+        this.rivLiveboardClient = rivLiveboardClient;
+        this.htmlLiveboardClient = htmlLiveboardClient;
         this.stationsDao = stationsDao;
         this.loader = new LiveboardLoader();
         this.cache = CacheBuilder.newBuilder().expireAfterWrite(1, TimeUnit.MINUTES).build(loader);
@@ -125,13 +130,19 @@ public class LiveboardV1Controller extends V1Controller {
         return dbStation;
     }
 
+    static boolean usesWebsiteAsSource(LocalDateTime requestedTime, LocalDateTime now) {
+        return requestedTime.isBefore(now.minusMinutes(20))
+                || requestedTime.isAfter(now.plusDays(3));
+    }
+
     private final class LiveboardLoader extends CacheLoader<LiveboardRequest, DataRoot> {
 
         public DataRoot load(LiveboardRequest request) {
             log.debug("Loading fresh liveboard data for station {}", request.station().getIrailId());
             try {
-                // Fetch liveboard data
-                LiveboardSearchResult liveboardResult = LiveboardV1Controller.this.liveboardClient.getLiveboard(request);
+                LiveboardSearchResult liveboardResult = usesWebsiteAsSource(request.dateTime(), LocalDateTime.now())
+                        ? htmlLiveboardClient.getLiveboard(request)
+                        : rivLiveboardClient.getLiveboard(request);
                 log.debug("Found {} entries for liveboard at station {}",
                         liveboardResult.getStops().size(), request.station().getIrailId());
                 return LiveboardV1Converter.convert(request, liveboardResult);
