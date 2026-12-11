@@ -344,7 +344,9 @@ public class NmbsRivRawDataRepository {
     }
 
     private String fetchRateLimitedRivResponse(String url) {
-        if (rivHttpRequestTimer.getOneMinuteRate() > rateLimit) {
+        // Ensure the average requests per minute don't reach the set threshold
+        // rivHttpRequestTimer.getOneMinuteRate() is the requests per second for the last minute
+        if (rivHttpRequestTimer.getOneMinuteRate() * 60 > rateLimit) {
             log.warn("Upstream rate limit exceeded. Current rate {}", rivHttpRequestTimer.getCount());
             throw new UpstreamRateLimitException();
         }
