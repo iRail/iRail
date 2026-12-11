@@ -20,9 +20,11 @@ final class IncomingRateLimitUsage {
 
     @Scheduled(fixedRate = REPORT_INTERVAL_MINUTES, initialDelay = REPORT_INTERVAL_MINUTES, timeUnit = TimeUnit.MINUTES)
     void logAcceptedRequests() {
-        drainAcceptedRequestsByIp().forEach((clientIp, count) ->
-                log.info("Incoming rate limit usage: clientIp={} acceptedRequests={} intervalMinutes={}",
-                        clientIp, count, REPORT_INTERVAL_MINUTES));
+        var counts = drainAcceptedRequestsByIp();
+        if (!counts.isEmpty()) {
+            log.info("Incoming rate limit usage: intervalMinutes={} acceptedRequestsByIp={}",
+                    REPORT_INTERVAL_MINUTES, counts);
+        }
     }
 
     synchronized Map<String, Long> drainAcceptedRequestsByIp() {

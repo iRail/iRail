@@ -32,7 +32,7 @@ to `0` to disable the limiter. Requests over the limit receive HTTP 429 with a
 `Retry-After` header and generate an ERROR log with the resolved client IP
 and User-Agent.
 
-Every minute, an INFO log reports each IP's accepted request count,
+Each minute with accepted traffic produces one INFO log with the counts by IP,
 including allowlisted requests.
 
 Set `IRAIL_HTTP_RATE_LIMIT_ALLOWLIST` to a comma-separated list of exact IPv4 or
