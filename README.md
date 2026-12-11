@@ -23,6 +23,21 @@ API Documentation can be found at [https://docs.irail.be]().
 * Step 4: Run the docker container
 * Step 5: Enjoy your own iRail API at http://localhost:8080/.
 
+### Incoming request rate limit
+
+Set `IRAIL_HTTP_LIMIT_RPM_PER_IP=60` to allow 60 requests per client IP in a
+60-second window across all HTTP routes, including health checks and metrics.
+The limit is local to each Java app instance. Leave the variable unset or set it
+to `0` to disable the limiter. Requests over the limit receive HTTP 429 with a
+`Retry-After` header and generate an ERROR log with the resolved client IP
+and User-Agent.
+
+Set `IRAIL_HTTP_RATE_LIMIT_ALLOWLIST` to a comma-separated list of exact IPv4 or
+IPv6 addresses, for example `192.0.2.10,2001:db8::10`. Allowlisted addresses
+bypass the limiter on every route.
+
+The limiter uses the client IP Tomcat resolves from trusted proxy headers.
+
 ### Caching and performance ###
 
 iRail caches large amounts of data in memory. At least 2GB RAM is required.
