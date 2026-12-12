@@ -24,6 +24,7 @@ class IncomingRateLimitConfiguration {
     ServletContextInitializer incomingRateLimit(
             @Value("${irail.http.limit-rpm-per-ip:${IRAIL_HTTP_LIMIT_RPM_PER_IP:0}}") int limit,
             @Value("${irail.http.rate-limit-allowlist:${IRAIL_HTTP_RATE_LIMIT_ALLOWLIST:}}") String allowlist,
+            @Value("${server.tomcat.remoteip.remote-ip-header:X-Forwarded-For}") String remoteIpHeader,
             IncomingRateLimitUsage usage) {
         if (limit < 0) {
             log.error("Invalid IRAIL_HTTP_LIMIT_RPM_PER_IP={}. Incoming rate limiting is disabled.", limit);
@@ -34,7 +35,7 @@ class IncomingRateLimitConfiguration {
         }
 
         var registration = new FilterRegistrationBean<>(
-                new IncomingRateLimitFilter(limit, allowlist, Ticker.systemTicker(), usage));
+                new IncomingRateLimitFilter(limit, allowlist, remoteIpHeader, Ticker.systemTicker(), usage));
         registration.setName("incomingRateLimit");
         registration.addUrlPatterns("/*");
         registration.setDispatcherTypes(DispatcherType.REQUEST);

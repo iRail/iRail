@@ -39,7 +39,10 @@ Set `IRAIL_HTTP_RATE_LIMIT_ALLOWLIST` to a comma-separated list of exact IPv4 or
 IPv6 addresses, for example `192.0.2.10,2001:db8::10`. Allowlisted addresses
 bypass the limiter on every route.
 
-The limiter uses the client IP Tomcat resolves from trusted proxy headers.
+When Tomcat processes a request from a trusted proxy, the limiter uses the first
+address left in `X-Forwarded-For` (or the configured Tomcat remote IP header).
+If that entry is absent or invalid, it uses Tomcat's resolved remote address.
+The ingress must sanitize caller-supplied forwarding headers.
 
 ### Caching and performance ###
 

@@ -37,13 +37,14 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class IncomingRateLimitFilterTest {
     private static final String CLIENT_IP = "198.51.100.10";
+    private static final String FORWARDED_FOR_HEADER = "X-Forwarded-For";
     private static final String LIMIT_ENV = "IRAIL_HTTP_LIMIT_RPM_PER_IP";
     private static final String ALLOWLIST_ENV = "IRAIL_HTTP_RATE_LIMIT_ALLOWLIST";
 
     @Test
     void sharesTheQuotaAcrossRoutesAndReopensAtTheEndOfTheWindow() throws Exception {
         var ticker = new ManualTicker();
-        var filter = new IncomingRateLimitFilter(2, "", ticker, new IncomingRateLimitUsage());
+        var filter = new IncomingRateLimitFilter(2, "", FORWARDED_FOR_HEADER, ticker, new IncomingRateLimitUsage());
 
         assertEquals(204, send(filter, CLIENT_IP, "/v1/liveboard").getStatus());
         assertEquals(204, send(filter, CLIENT_IP, "/metrics/").getStatus());
@@ -64,7 +65,7 @@ class IncomingRateLimitFilterTest {
     @Test
     void enforcesSixtyRequestsDuringConcurrentTraffic() {
         var usage = new IncomingRateLimitUsage();
-        var filter = new IncomingRateLimitFilter(60, "", new ManualTicker(), usage);
+        var filter = new IncomingRateLimitFilter(60, "", FORWARDED_FOR_HEADER, new ManualTicker(), usage);
 
         long accepted = IntStream.range(0, 100).parallel()
                 .filter(i -> send(filter, CLIENT_IP, "/").getStatus() == 204)
@@ -106,25 +107,26 @@ class IncomingRateLimitFilterTest {
 
     @Test
     void usesTheResolvedAddressEvenWhenTheForwardingHeaderClaimsAnExemption() {
-        var filter = new IncomingRateLimitFilter(1, "192.0.2.10", new ManualTicker(), new IncomingRateLimitUsage());
+        var filter = new IncomingRateLimitFilter(1, "192.0.2.10", FORWARDED_FOR_HEADER, new ManualTicker(),
+                new IncomingRateLimitUsage());
         assertEquals(204, send(filter, CLIENT_IP, "/").getStatus());
 
         var request = new MockHttpServletRequest("GET", "/");
         request.setRemoteAddr(CLIENT_IP);
-        request.addHeader("X-Forwarded-For", "192.0.2.10");
+        request.addHeader(FORWARDED_FOR_HEADER, "192.0.2.10");
 
         assertEquals(429, send(filter, request).getStatus());
     }
 
     @Test
-    void tomcatResolvesClientIpsBeforeApplyingTheSharedQuota() throws Exception {
+    void usesTheFirstForwardedAddressForQuotaAndAllowlistAfterTomcatProcessesTheChain() throws Exception {
         try (var context = new AnnotationConfigServletWebServerApplicationContext()) {
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test", Map.of(
                     LIMIT_ENV, "1",
                     ALLOWLIST_ENV, "192.0.2.10",
                     "server.port", "0",
                     "server.address", "127.0.0.1",
-                    "server.tomcat.remoteip.remote-ip-header", "X-Forwarded-For")));
+                    "server.tomcat.remoteip.remote-ip-header", FORWARDED_FOR_HEADER)));
             context.register(IncomingRateLimitConfiguration.class, PropertyPlaceholderAutoConfiguration.class,
                     TomcatServletWebServerAutoConfiguration.class);
             context.registerBean("testRoutes", ServletRegistrationBean.class,
@@ -143,7 +145,16 @@ class IncomingRateLimitFilterTest {
                 assertEquals(204, sendThroughProxy(http, origin.resolve("/api"), "198.51.100.11"));
                 assertEquals(204, sendThroughProxy(http, origin.resolve("/healthcheck"), "192.0.2.10"));
                 assertEquals(204, sendThroughProxy(http, origin.resolve("/healthcheck"), "192.0.2.10"));
-                assertEquals(429, sendThroughProxy(http, origin.resolve("/api"), "192.0.2.10, " + CLIENT_IP));
+                assertEquals(204, sendThroughProxy(http, origin.resolve("/api"), "192.0.2.10,104.23.241.6"));
+                assertEquals(429, sendThroughProxy(http, origin.resolve("/api"), CLIENT_IP + ",104.23.241.6"));
+                assertEquals(204, sendThroughProxy(http, origin.resolve("/api"), "2001:db8::10,104.23.241.6"));
+                assertEquals(429, sendThroughProxy(http, origin.resolve("/metrics"),
+                        "2001:0db8::10, 162.158.233.58"));
+                assertEquals(429, sendThroughProxy(http, origin.resolve("/api"), "invalid, " + CLIENT_IP));
+
+                var usage = context.getBean(IncomingRateLimitUsage.class);
+                assertEquals(Map.of(CLIENT_IP, 1L, "198.51.100.11", 1L, "192.0.2.10", 3L, "2001:db8::10", 1L),
+                        usage.drainAcceptedRequestsByIp());
             }
         }
     }
@@ -202,7 +213,7 @@ class IncomingRateLimitFilterTest {
     private static int sendThroughProxy(HttpClient http, URI uri, String forwardedFor)
             throws IOException, InterruptedException {
         var request = HttpRequest.newBuilder(uri)
-                .header("X-Forwarded-For", forwardedFor)
+                .header(FORWARDED_FOR_HEADER, forwardedFor)
                 .header("User-Agent", "iRail rate-limit test")
                 .timeout(Duration.ofSeconds(5))
                 .build();
