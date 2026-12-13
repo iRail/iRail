@@ -122,4 +122,26 @@ public class Vehicle {
     public LocalDate getJourneyStartDate() {
         return this.journeyStartDate;
     }
+
+    /**
+     * Cache keys identify a dated journey by type, number and service date.
+     * Direction is mutable metadata and must not affect equality or hashing.
+     */
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) {
+            return true;
+        }
+        if (!(o instanceof Vehicle other)) {
+            return false;
+        }
+        return number == other.number
+                && Objects.equals(type, other.type)
+                && Objects.equals(journeyStartDate, other.journeyStartDate);
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(type, number, journeyStartDate);
+    }
 }
