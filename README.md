@@ -44,6 +44,25 @@ address left in `X-Forwarded-For` (or the configured Tomcat remote IP header).
 If that entry is absent or invalid, it uses Tomcat's resolved remote address.
 The ingress must sanitize caller-supplied forwarding headers.
 
+### BMC timetable and realtime feeds
+
+The static timetable defaults to FlatTurtle's BMC NMBS/SNCB archive. GTFS-RT
+defaults to the corresponding FlatTurtle BMC mirror. Configure
+`GTFS_RT_APIKEY` with the mirror token; it is sent in the `x-rt-token` header.
+The mirror keeps the BMC partner key server-side. No credential is checked in.
+
+To use BMC directly instead, set `GTFS_RT_URL` to
+`https://api-management-discovery-production.azure-api.net/api/gtfs/feed/nmbssncb/rt/trip-update?format=protobuf`,
+`GTFS_RT_APIKEYHEADER=bmc-partner-key`, and `GTFS_RT_APIKEY` to your BMC partner key.
+Use the matching BMC static archive: the legacy HAFAS realtime feed's trip IDs
+are not interchangeable with BMC's. BMC namespaced trip, stop and service IDs
+are preserved internally; numeric station IDs are extracted for API/RIV lookups.
+
+Polling defaults to 30 seconds (`GTFS_RT_POLLMS=30000`). HTTP 401, 403 and 429
+start a backoff using numeric `Retry-After` seconds, or five minutes when that
+header is absent or not numeric. A failed fetch leaves the previous realtime
+data in memory; these patches do not add a freshness expiry.
+
 ### Caching and performance ###
 
 iRail caches large amounts of data in memory. At least 2GB RAM is required.
