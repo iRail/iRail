@@ -5,7 +5,6 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import org.apache.catalina.Globals;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.BeanCreationException;
 import org.springframework.boot.autoconfigure.context.PropertyPlaceholderAutoConfiguration;
@@ -154,45 +153,45 @@ class IncomingRateLimitFilterTest {
                         "2001:0db8::10, 162.158.233.58"));
                 assertEquals(429, sendThroughProxy(http, origin.resolve("/api"), "invalid, " + CLIENT_IP));
 
+                var workers = CLOUDFLARE_WORKERS_IP + ",104.23.241.6";
+                assertEquals(204, sendThroughProxy(http, origin.resolve("/api"), workers, "first-app/1.0"));
+                assertEquals(429, sendThroughProxy(http, origin.resolve("/api"), workers, "first-app/1.0"));
+                assertEquals(204, sendThroughProxy(http, origin.resolve("/api"), workers, "second-app/1.0"));
+
                 var usage = context.getBean(IncomingRateLimitUsage.class);
-                assertEquals(Map.of(CLIENT_IP, 1L, "198.51.100.11", 1L, "192.0.2.10", 3L, "2001:db8::10", 1L),
-                        usage.drainAcceptedRequestsByIp());
+                assertEquals(Map.of(CLIENT_IP, 1L, "198.51.100.11", 1L, "192.0.2.10", 3L, "2001:db8::10", 1L,
+                        CLOUDFLARE_WORKERS_IP, 2L), usage.drainAcceptedRequestsByIp());
             }
         }
     }
 
     @Test
-    void givesEachCloudflareWorkerZoneItsOwnQuota() {
+    void givesEachApplicationOnCloudflareWorkersItsOwnQuota() {
         var usage = new IncomingRateLimitUsage();
         var filter = new IncomingRateLimitFilter(1, "", FORWARDED_FOR_HEADER, new ManualTicker(), usage);
 
-        assertEquals(204, send(filter, fromCloudflareWorker("a.example")).getStatus());
-        assertEquals(429, send(filter, fromCloudflareWorker("A.Example")).getStatus());
-        assertEquals(204, send(filter, fromCloudflareWorker("b.example")).getStatus());
-        assertEquals(204, send(filter, fromCloudflareWorker("workers.dev")).getStatus());
+        assertEquals(204, sendAs(filter, CLOUDFLARE_WORKERS_IP, "first-app/1.0 (first.example)").getStatus());
+        assertEquals(204, sendAs(filter, CLOUDFLARE_WORKERS_IP, "second-app/1.0 (second.example)").getStatus());
+        assertEquals(429, sendAs(filter, CLOUDFLARE_WORKERS_IP, "first-app/1.1 (first.example)").getStatus());
 
-        // Without a valid zone, requests share the quota of the Workers address.
-        assertEquals(204, send(filter, fromCloudflareWorker(null)).getStatus());
-        assertEquals(429, send(filter, fromCloudflareWorker("not a zone")).getStatus());
+        // Requests without an application name share the quota of the address.
+        assertEquals(204, send(filter, CLOUDFLARE_WORKERS_IP, "/").getStatus());
+        assertEquals(429, sendAs(filter, CLOUDFLARE_WORKERS_IP, "").getStatus());
 
-        assertEquals(Map.of("cf-worker:a.example", 1L, "cf-worker:b.example", 1L, "cf-worker:workers.dev", 1L,
-                CLOUDFLARE_WORKERS_IP, 1L), usage.drainAcceptedRequestsByIp());
+        // Only the first 64 characters of the name count.
+        assertEquals(204, sendAs(filter, CLOUDFLARE_WORKERS_IP, "a".repeat(64) + "b").getStatus());
+        assertEquals(429, sendAs(filter, CLOUDFLARE_WORKERS_IP, "a".repeat(64) + "c").getStatus());
+
+        assertEquals(Map.of(CLOUDFLARE_WORKERS_IP, 4L), usage.drainAcceptedRequestsByIp());
     }
 
     @Test
-    void ignoresTheCloudflareWorkerHeaderFromOtherAddresses() {
+    void ignoresTheUserAgentFromOtherAddresses() {
         var filter = new IncomingRateLimitFilter(1, "", FORWARDED_FOR_HEADER, new ManualTicker(),
                 new IncomingRateLimitUsage());
 
-        var first = new MockHttpServletRequest("GET", "/");
-        first.setRemoteAddr(CLIENT_IP);
-        first.addHeader("CF-Worker", "a.example");
-        var second = new MockHttpServletRequest("GET", "/");
-        second.setRemoteAddr(CLIENT_IP);
-        second.addHeader("CF-Worker", "b.example");
-
-        assertEquals(204, send(filter, first).getStatus());
-        assertEquals(429, send(filter, second).getStatus());
+        assertEquals(204, sendAs(filter, CLIENT_IP, "first-app/1.0").getStatus());
+        assertEquals(429, sendAs(filter, CLIENT_IP, "second-app/1.0").getStatus());
     }
 
     @Test
@@ -234,6 +233,13 @@ class IncomingRateLimitFilterTest {
         return send(filter, request);
     }
 
+    private static MockHttpServletResponse sendAs(IncomingRateLimitFilter filter, String ip, String userAgent) {
+        var request = new MockHttpServletRequest("GET", "/");
+        request.setRemoteAddr(ip);
+        request.addHeader("User-Agent", userAgent);
+        return send(filter, request);
+    }
+
     private static MockHttpServletResponse send(IncomingRateLimitFilter filter, MockHttpServletRequest request) {
         var response = new MockHttpServletResponse();
         try {
@@ -246,25 +252,16 @@ class IncomingRateLimitFilterTest {
         }
     }
 
-    /**
-     * A Worker subrequest as Tomcat leaves it after processing the proxy chain.
-     */
-    private static MockHttpServletRequest fromCloudflareWorker(String zone) {
-        var request = new MockHttpServletRequest("GET", "/v1/liveboard/");
-        request.setRemoteAddr("104.23.241.6");
-        request.setAttribute(Globals.REQUEST_FORWARDED_ATTRIBUTE, Boolean.TRUE);
-        request.addHeader(FORWARDED_FOR_HEADER, "2a06:98c0:3600:0:0:0:0:103");
-        if (zone != null) {
-            request.addHeader("CF-Worker", zone);
-        }
-        return request;
+    private static int sendThroughProxy(HttpClient http, URI uri, String forwardedFor)
+            throws IOException, InterruptedException {
+        return sendThroughProxy(http, uri, forwardedFor, "iRail rate-limit test");
     }
 
-    private static int sendThroughProxy(HttpClient http, URI uri, String forwardedFor)
+    private static int sendThroughProxy(HttpClient http, URI uri, String forwardedFor, String userAgent)
             throws IOException, InterruptedException {
         var request = HttpRequest.newBuilder(uri)
                 .header(FORWARDED_FOR_HEADER, forwardedFor)
-                .header("User-Agent", "iRail rate-limit test")
+                .header("User-Agent", userAgent)
                 .timeout(Duration.ofSeconds(5))
                 .build();
         return http.send(request, HttpResponse.BodyHandlers.discarding()).statusCode();

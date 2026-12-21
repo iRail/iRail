@@ -32,10 +32,10 @@ to `0` to disable the limiter. Requests over the limit receive HTTP 429 with a
 `Retry-After` header and generate an ERROR log with the resolved client IP
 and User-Agent.
 
-Cloudflare Workers on other Cloudflare zones all reach the API from one address,
-`2a06:98c0:3600::103`. Requests from that address that carry a valid `CF-Worker`
-header get a separate quota per Worker zone, logged as `cf-worker:<zone>`.
-Without the header they share the quota of the address.
+Behind Cloudflare, all Cloudflare Workers share one client address,
+`2a06:98c0:3600::103`. For this address the limit applies per application name:
+the part of the User-Agent before the first `/`. Requests without a name share
+one quota.
 
 Each minute with accepted traffic produces one INFO log with the counts by IP,
 including allowlisted requests.

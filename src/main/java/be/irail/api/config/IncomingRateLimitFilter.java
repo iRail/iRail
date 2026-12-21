@@ -5,7 +5,6 @@ import com.google.common.cache.CacheBuilder;
 import com.google.common.cache.CacheLoader;
 import com.google.common.cache.LoadingCache;
 import com.google.common.net.InetAddresses;
-import com.google.common.net.InternetDomainName;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpFilter;
@@ -18,21 +17,24 @@ import org.apache.logging.log4j.Logger;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.HashSet;
-import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 final class IncomingRateLimitFilter extends HttpFilter {
     private static final Logger log = LogManager.getLogger(IncomingRateLimitFilter.class);
     private static final long WINDOW_NANOS = TimeUnit.MINUTES.toNanos(1);
     /**
-     * Cloudflare Workers on other zones all call the API from this one address. Cloudflare adds a CF-Worker header
-     * with the zone that owns the Worker to these requests.
+     * Behind Cloudflare, the Workers of all other zones share this client address.
      *
      * @see <a href="https://developers.cloudflare.com/fundamentals/reference/http-headers/">Cloudflare HTTP headers</a>
      */
     private static final String CLOUDFLARE_WORKERS_IP = "2a06:98c0:3600::103";
-    private static final String CLOUDFLARE_WORKER_HEADER = "CF-Worker";
+    /**
+     * The name in "name/version (website; mail)". The length limit keeps the quota keys small.
+     */
+    private static final Pattern APPLICATION_NAME = Pattern.compile("[^/]{1,64}");
 
     private final int limit;
     private final Set<String> allowlist;
@@ -64,18 +66,18 @@ final class IncomingRateLimitFilter extends HttpFilter {
             ip = normalizeIp(remoteAddress);
         }
         String clientIp = ip != null ? ip : remoteAddress;
-        String client = quotaKey(request, clientIp);
         long retryAfter = ip != null && allowlist.contains(ip) ? 0
-                : rateLimitWindowsByIp.getUnchecked(client).getWaitTimeUntilNextRequest(limit, ticker);
+                : rateLimitWindowsByIp.getUnchecked(quotaKey(request, clientIp))
+                        .getWaitTimeUntilNextRequest(limit, ticker);
         if (retryAfter == 0) {
-            usage.recordAcceptedRequest(client);
+            usage.recordAcceptedRequest(clientIp);
             chain.doFilter(request, response);
             return;
         }
 
         String userAgent = request.getHeader("User-Agent");
         log.error("Incoming rate limit blocked request: clientIp={} userAgent=\"{}\" retryAfterSeconds={}",
-                client, userAgent == null ? "-" : userAgent.replace('\r', ' ').replace('\n', ' '), retryAfter);
+                clientIp, userAgent == null ? "-" : userAgent.replace('\r', ' ').replace('\n', ' '), retryAfter);
 
         response.setStatus(429);
         response.setContentType("application/json");
@@ -100,18 +102,15 @@ final class IncomingRateLimitFilter extends HttpFilter {
     }
 
     /**
-     * Gives each Cloudflare Worker zone its own quota. Otherwise every Worker shares one quota, so busy Workers lock
-     * out all others.
+     * Cloudflare Workers all share one address, so each application calling from it gets its own quota.
      */
     private static String quotaKey(HttpServletRequest request, String clientIp) {
-        if (!CLOUDFLARE_WORKERS_IP.equals(clientIp)) {
+        String userAgent = request.getHeader("User-Agent");
+        if (userAgent == null || !CLOUDFLARE_WORKERS_IP.equals(clientIp)) {
             return clientIp;
         }
-        String zone = request.getHeader(CLOUDFLARE_WORKER_HEADER);
-        if (zone == null || !InternetDomainName.isValid(zone)) {
-            return clientIp;
-        }
-        return "cf-worker:" + zone.toLowerCase(Locale.ROOT);
+        Matcher name = APPLICATION_NAME.matcher(userAgent);
+        return name.lookingAt() ? clientIp + " " + name.group() : clientIp;
     }
 
     private static Set<String> parseAllowlist(String configuredAddresses) {
