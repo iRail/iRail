@@ -5,6 +5,7 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.apache.catalina.Globals;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.BeanCreationException;
 import org.springframework.boot.autoconfigure.context.PropertyPlaceholderAutoConfiguration;
@@ -37,6 +38,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class IncomingRateLimitFilterTest {
     private static final String CLIENT_IP = "198.51.100.10";
+    private static final String CLOUDFLARE_WORKERS_IP = "2a06:98c0:3600::103";
     private static final String FORWARDED_FOR_HEADER = "X-Forwarded-For";
     private static final String LIMIT_ENV = "IRAIL_HTTP_LIMIT_RPM_PER_IP";
     private static final String ALLOWLIST_ENV = "IRAIL_HTTP_RATE_LIMIT_ALLOWLIST";
@@ -160,6 +162,40 @@ class IncomingRateLimitFilterTest {
     }
 
     @Test
+    void givesEachCloudflareWorkerZoneItsOwnQuota() {
+        var usage = new IncomingRateLimitUsage();
+        var filter = new IncomingRateLimitFilter(1, "", FORWARDED_FOR_HEADER, new ManualTicker(), usage);
+
+        assertEquals(204, send(filter, fromCloudflareWorker("a.example")).getStatus());
+        assertEquals(429, send(filter, fromCloudflareWorker("A.Example")).getStatus());
+        assertEquals(204, send(filter, fromCloudflareWorker("b.example")).getStatus());
+        assertEquals(204, send(filter, fromCloudflareWorker("workers.dev")).getStatus());
+
+        // Without a valid zone, requests share the quota of the Workers address.
+        assertEquals(204, send(filter, fromCloudflareWorker(null)).getStatus());
+        assertEquals(429, send(filter, fromCloudflareWorker("not a zone")).getStatus());
+
+        assertEquals(Map.of("cf-worker:a.example", 1L, "cf-worker:b.example", 1L, "cf-worker:workers.dev", 1L,
+                CLOUDFLARE_WORKERS_IP, 1L), usage.drainAcceptedRequestsByIp());
+    }
+
+    @Test
+    void ignoresTheCloudflareWorkerHeaderFromOtherAddresses() {
+        var filter = new IncomingRateLimitFilter(1, "", FORWARDED_FOR_HEADER, new ManualTicker(),
+                new IncomingRateLimitUsage());
+
+        var first = new MockHttpServletRequest("GET", "/");
+        first.setRemoteAddr(CLIENT_IP);
+        first.addHeader("CF-Worker", "a.example");
+        var second = new MockHttpServletRequest("GET", "/");
+        second.setRemoteAddr(CLIENT_IP);
+        second.addHeader("CF-Worker", "b.example");
+
+        assertEquals(204, send(filter, first).getStatus());
+        assertEquals(429, send(filter, second).getStatus());
+    }
+
+    @Test
     void doesNotRegisterAFilterWhenTheLimitIsUnsetOrNonPositive() throws ServletException {
         for (var variables : List.<Map<String, Object>>of(Map.of(), Map.of(LIMIT_ENV, "0"), Map.of(LIMIT_ENV, "-1"))) {
             try (var context = configuration(variables)) {
@@ -208,6 +244,20 @@ class IncomingRateLimitFilterTest {
         } catch (ServletException e) {
             throw new AssertionError(e);
         }
+    }
+
+    /**
+     * A Worker subrequest as Tomcat leaves it after processing the proxy chain.
+     */
+    private static MockHttpServletRequest fromCloudflareWorker(String zone) {
+        var request = new MockHttpServletRequest("GET", "/v1/liveboard/");
+        request.setRemoteAddr("104.23.241.6");
+        request.setAttribute(Globals.REQUEST_FORWARDED_ATTRIBUTE, Boolean.TRUE);
+        request.addHeader(FORWARDED_FOR_HEADER, "2a06:98c0:3600:0:0:0:0:103");
+        if (zone != null) {
+            request.addHeader("CF-Worker", zone);
+        }
+        return request;
     }
 
     private static int sendThroughProxy(HttpClient http, URI uri, String forwardedFor)

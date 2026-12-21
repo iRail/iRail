@@ -5,6 +5,7 @@ import com.google.common.cache.CacheBuilder;
 import com.google.common.cache.CacheLoader;
 import com.google.common.cache.LoadingCache;
 import com.google.common.net.InetAddresses;
+import com.google.common.net.InternetDomainName;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpFilter;
@@ -17,12 +18,21 @@ import org.apache.logging.log4j.Logger;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.HashSet;
+import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 final class IncomingRateLimitFilter extends HttpFilter {
     private static final Logger log = LogManager.getLogger(IncomingRateLimitFilter.class);
     private static final long WINDOW_NANOS = TimeUnit.MINUTES.toNanos(1);
+    /**
+     * Cloudflare Workers on other zones all call the API from this one address. Cloudflare adds a CF-Worker header
+     * with the zone that owns the Worker to these requests.
+     *
+     * @see <a href="https://developers.cloudflare.com/fundamentals/reference/http-headers/">Cloudflare HTTP headers</a>
+     */
+    private static final String CLOUDFLARE_WORKERS_IP = "2a06:98c0:3600::103";
+    private static final String CLOUDFLARE_WORKER_HEADER = "CF-Worker";
 
     private final int limit;
     private final Set<String> allowlist;
@@ -54,17 +64,18 @@ final class IncomingRateLimitFilter extends HttpFilter {
             ip = normalizeIp(remoteAddress);
         }
         String clientIp = ip != null ? ip : remoteAddress;
+        String client = quotaKey(request, clientIp);
         long retryAfter = ip != null && allowlist.contains(ip) ? 0
-                : rateLimitWindowsByIp.getUnchecked(clientIp).getWaitTimeUntilNextRequest(limit, ticker);
+                : rateLimitWindowsByIp.getUnchecked(client).getWaitTimeUntilNextRequest(limit, ticker);
         if (retryAfter == 0) {
-            usage.recordAcceptedRequest(clientIp);
+            usage.recordAcceptedRequest(client);
             chain.doFilter(request, response);
             return;
         }
 
         String userAgent = request.getHeader("User-Agent");
         log.error("Incoming rate limit blocked request: clientIp={} userAgent=\"{}\" retryAfterSeconds={}",
-                clientIp, userAgent == null ? "-" : userAgent.replace('\r', ' ').replace('\n', ' '), retryAfter);
+                client, userAgent == null ? "-" : userAgent.replace('\r', ' ').replace('\n', ' '), retryAfter);
 
         response.setStatus(429);
         response.setContentType("application/json");
@@ -86,6 +97,21 @@ final class IncomingRateLimitFilter extends HttpFilter {
         int comma = forwardedFor.indexOf(',');
         String firstAddress = comma < 0 ? forwardedFor : forwardedFor.substring(0, comma);
         return normalizeIp(firstAddress.strip());
+    }
+
+    /**
+     * Gives each Cloudflare Worker zone its own quota. Otherwise every Worker shares one quota, so busy Workers lock
+     * out all others.
+     */
+    private static String quotaKey(HttpServletRequest request, String clientIp) {
+        if (!CLOUDFLARE_WORKERS_IP.equals(clientIp)) {
+            return clientIp;
+        }
+        String zone = request.getHeader(CLOUDFLARE_WORKER_HEADER);
+        if (zone == null || !InternetDomainName.isValid(zone)) {
+            return clientIp;
+        }
+        return "cf-worker:" + zone.toLowerCase(Locale.ROOT);
     }
 
     private static Set<String> parseAllowlist(String configuredAddresses) {
