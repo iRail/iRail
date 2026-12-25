@@ -7,6 +7,7 @@ import be.irail.api.dto.*;
 import be.irail.api.dto.result.LiveboardSearchResult;
 import be.irail.api.gtfs.dao.GtfsInMemoryDao;
 import be.irail.api.gtfs.dao.GtfsRtInMemoryDao;
+import be.irail.api.gtfs.reader.DatedTripId;
 import be.irail.api.gtfs.reader.models.GtfsRtUpdate;
 import be.irail.api.gtfs.reader.models.PickupDropoffType;
 import be.irail.api.gtfs.reader.models.Stop;
@@ -42,7 +43,7 @@ public class GtfsLiveboardClient {
         GtfsInMemoryDao staticDao = GtfsInMemoryDao.getInstance();
         GtfsRtInMemoryDao rtDao = GtfsRtInMemoryDao.getInstance();
         List<GtfsInMemoryDao.CallAtStop> calls = staticDao.getCallsAtStop(request.station().getHafasId(), request.dateTime(), request.dateTime().plusHours(1), request.timeSelection() == TimeSelection.DEPARTURE);
-        Map<String, GtfsRtUpdate> rtUpdates = rtDao.getUpdatesByHafasStopId(request.station().getHafasId());
+        Map<DatedTripId, GtfsRtUpdate> rtUpdates = rtDao.getUpdatesByHafasStopId(request.station().getHafasId());
         List<DepartureOrArrival> results = new ArrayList<>();
 
         Station station = request.station();
@@ -73,7 +74,7 @@ public class GtfsLiveboardClient {
                 vehicle.setDirection(new VehicleDirection(originStation.getLocalizedStationName(), originStation));
             }
 
-            GtfsRtUpdate rtUpdate = rtUpdates.getOrDefault(call.trip().id(), null);
+            GtfsRtUpdate rtUpdate = rtUpdates.getOrDefault(new DatedTripId(call.trip().id(), call.startDate()), null);
             if (rtUpdate != null) {
                 departureOrArrival.setDelay(request.timeSelection() == TimeSelection.DEPARTURE ? rtUpdate.departureDelay() : rtUpdate.arrivalDelay());
 

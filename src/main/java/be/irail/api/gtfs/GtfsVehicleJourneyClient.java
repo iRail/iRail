@@ -56,7 +56,7 @@ public class GtfsVehicleJourneyClient {
         List<DepartureAndArrival> stops = new ArrayList<>();
 
         boolean isCanceled = rtDao.isCanceled(tripId, startDate);
-        Map<String, GtfsRtUpdate> updatesForTripByStopId = rtDao.getUpdatesByTripId(tripId);
+        Map<String, GtfsRtUpdate> updatesForTripByStopId = rtDao.getUpdatesByTripId(tripId, startDate);
         for (StopTime stopTime : stopTimesForTrip) {
             if (!stopTime.hasScheduledPassengerExchange()) {
                 // This is just a waypoint
