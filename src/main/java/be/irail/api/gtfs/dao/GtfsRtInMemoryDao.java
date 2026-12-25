@@ -13,8 +13,9 @@ import java.util.*;
 public class GtfsRtInMemoryDao {
     private static final GtfsRtInMemoryDao INSTANCE = new GtfsRtInMemoryDao();
 
-    private Map<String, Map<String, GtfsRtUpdate>> updatesByTripIdAndStop = new HashMap<>();
-    private Map<String, Map<String, GtfsRtUpdate>> updatesByStopIdAndTrip = new HashMap<>();
+    // Include the service day because one trip id runs on many days.
+    private Map<DatedTripId, Map<String, GtfsRtUpdate>> updatesByTripIdAndStop = new HashMap<>();
+    private Map<String, Map<DatedTripId, GtfsRtUpdate>> updatesByStopIdAndTrip = new HashMap<>();
     private Set<DatedTripId> canceledTrips = new HashSet<>();
 
     private GtfsRtInMemoryDao() {
@@ -30,12 +31,13 @@ public class GtfsRtInMemoryDao {
      * @param delays the list of new delays
      */
     public void updateStopTimeUpdates(List<GtfsRtUpdate> delays) {
-        Map<String, Map<String, GtfsRtUpdate>> tripMap = new HashMap<>();
-        Map<String, Map<String, GtfsRtUpdate>> stopMap = new HashMap<>();
+        Map<DatedTripId, Map<String, GtfsRtUpdate>> tripMap = new HashMap<>();
+        Map<String, Map<DatedTripId, GtfsRtUpdate>> stopMap = new HashMap<>();
 
         for (GtfsRtUpdate update : delays) {
-            tripMap.putIfAbsent(update.tripId(), new HashMap<>());
-            tripMap.get(update.tripId()).put(update.stopId(), update);
+            DatedTripId datedTripId = new DatedTripId(update.tripId(), update.startDate());
+            tripMap.putIfAbsent(datedTripId, new HashMap<>());
+            tripMap.get(datedTripId).put(update.stopId(), update);
             String stopId = Stop.getHafasId(update.parentStopId());
             if (stopId == null) {
                 // International parent stops can be name-based; their platform
@@ -44,7 +46,7 @@ public class GtfsRtInMemoryDao {
             }
             if (stopId != null) {
                 stopMap.putIfAbsent(stopId, new HashMap<>());
-                stopMap.get(stopId).put(update.tripId(), update);
+                stopMap.get(stopId).put(datedTripId, update);
             }
         }
         // Atomic update of the maps (replace content)
@@ -56,11 +58,11 @@ public class GtfsRtInMemoryDao {
         this.canceledTrips = canceledTrips;
     }
 
-    public Map<String, GtfsRtUpdate> getUpdatesByTripId(String tripId) {
-        return updatesByTripIdAndStop.getOrDefault(tripId, new HashMap<>());
+    public Map<String, GtfsRtUpdate> getUpdatesByTripId(String tripId, LocalDate startDate) {
+        return updatesByTripIdAndStop.getOrDefault(new DatedTripId(tripId, startDate), new HashMap<>());
     }
 
-    public Map<String, GtfsRtUpdate> getUpdatesByHafasStopId(String stopId) {
+    public Map<DatedTripId, GtfsRtUpdate> getUpdatesByHafasStopId(String stopId) {
         return updatesByStopIdAndTrip.get(stopId);
     }
 

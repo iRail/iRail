@@ -46,13 +46,13 @@ class GtfsRtUpdaterTest {
 
         new GtfsRtUpdater(reader).update();
 
-        GtfsRtUpdate update = GtfsRtInMemoryDao.getInstance().getUpdatesByTripId(TRIP).get(PLATFORM);
+        GtfsRtUpdate update = GtfsRtInMemoryDao.getInstance().getUpdatesByTripId(TRIP, LocalDate.of(2026, 12, 8)).get(PLATFORM);
         assertNotNull(update);
         assertEquals(LocalDate.of(2026, 12, 8), update.startDate());
         assertEquals(PARENT, update.parentStopId());
         assertEquals(60, update.arrivalDelay());
         assertEquals(120, update.departureDelay());
-        assertSame(update, GtfsRtInMemoryDao.getInstance().getUpdatesByHafasStopId("8814001").get(TRIP));
+        assertSame(update, GtfsRtInMemoryDao.getInstance().getUpdatesByHafasStopId("8814001").get(new DatedTripId(TRIP, LocalDate.of(2026, 12, 8))));
     }
 
     @Test

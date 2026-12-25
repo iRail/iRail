@@ -1,5 +1,6 @@
 package be.irail.api.gtfs.dao;
 
+import be.irail.api.gtfs.reader.DatedTripId;
 import be.irail.api.gtfs.reader.models.GtfsRtUpdate;
 import org.junit.jupiter.api.Test;
 
@@ -17,7 +18,7 @@ class GtfsRtInMemoryDaoTest {
         GtfsRtInMemoryDao dao = GtfsRtInMemoryDao.getInstance();
         dao.updateStopTimeUpdates(List.of(update));
 
-        assertSame(update, dao.getUpdatesByHafasStopId("8811130").get("trip"));
+        assertSame(update, dao.getUpdatesByHafasStopId("8811130").get(new DatedTripId("trip", LocalDate.of(2026, 8, 14))));
     }
 
     @Test
@@ -27,7 +28,7 @@ class GtfsRtInMemoryDaoTest {
         GtfsRtInMemoryDao dao = GtfsRtInMemoryDao.getInstance();
         dao.updateStopTimeUpdates(List.of(update));
 
-        assertSame(update, dao.getUpdatesByHafasStopId("7015400").get("trip"));
+        assertSame(update, dao.getUpdatesByHafasStopId("7015400").get(new DatedTripId("trip", LocalDate.of(2026, 8, 14))));
     }
 
     private GtfsRtUpdate update(String stopId, String parentStopId) {
