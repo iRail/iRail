@@ -98,7 +98,7 @@ public class GtfsVehicleJourneyClient {
             departure.setVehicle(vehicle);
             departure.setOccupancy(occupancyDao.getOccupancy(departure));
 
-            GtfsRtUpdate update = updatesForTripByStopId.getOrDefault(platform.id(), null);
+            GtfsRtUpdate update = findUpdate(updatesForTripByStopId, platform);
             if (update != null) {
                 arrival.setDelay(update.arrivalDelay());
                 departure.setDelay(update.departureDelay());
@@ -113,10 +113,11 @@ public class GtfsVehicleJourneyClient {
 
                 arrival.setIsCancelled(arrival.isCancelled() || update.cancelled());
                 departure.setIsCancelled(departure.isCancelled() || update.cancelled());
-                String newPlatform = staticDao.getStop(update.stopId()).platformCode();
-                if (!update.stopId().equals(platform.id())) {
-                    arrival.setPlatform(new PlatformInfo(update.parentStopId(), newPlatform, true));
-                    departure.setPlatform(new PlatformInfo(update.parentStopId(), newPlatform, true));
+                Stop newPlatform = staticDao.getStop(update.stopId());
+                // A stop without a platform code says nothing about the platform, so keep the scheduled one.
+                if (!update.stopId().equals(platform.id()) && newPlatform != null && newPlatform.platformCode() != null) {
+                    arrival.setPlatform(new PlatformInfo(update.parentStopId(), newPlatform.platformCode(), true));
+                    departure.setPlatform(new PlatformInfo(update.parentStopId(), newPlatform.platformCode(), true));
                 }
             }
 
@@ -131,6 +132,21 @@ public class GtfsVehicleJourneyClient {
 
         vehicle.setDirection(new VehicleDirection(route.longName(), stops.getLast().getStation()));
         return new VehicleJourneySearchResult(vehicle, stops, Collections.emptyList());
+    }
+
+    /**
+     * Finds the realtime update for a scheduled stop. After a platform change the feed names
+     * another platform of the same station, so fall back to the station.
+     */
+    private static GtfsRtUpdate findUpdate(Map<String, GtfsRtUpdate> updatesByStopId, Stop platform) {
+        GtfsRtUpdate update = updatesByStopId.get(platform.id());
+        if (update != null || platform.parentStation() == null) {
+            return update;
+        }
+        return updatesByStopId.values().stream()
+                .filter(candidate -> platform.parentStation().equals(candidate.parentStopId()))
+                .findFirst()
+                .orElse(null);
     }
 
     private StationDto gtfsStationDto(Stop stop, String hafasId, Language language) {
