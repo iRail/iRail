@@ -130,7 +130,10 @@ public class NmbsRivRawDataRepository {
         try (var timer = rivVehicleJourneyTimer.time()) {
             String language = request.language() != null ? request.language().name() : "en";
             int journeyNumber = VehicleIdTools.extractTrainNumber(request.vehicleId());
-            var cacheKey = new JourneyDetailRefKey(journeyNumber, request.dateTime().toLocalDate());
+            // At night, a request for today can be about a train which left yesterday
+            LocalDate journeyStartDate = GtfsInMemoryDao.getInstance().getStartDate(journeyNumber, request.dateTime())
+                    .orElse(request.dateTime().toLocalDate());
+            var cacheKey = new JourneyDetailRefKey(journeyNumber, journeyStartDate);
 
             Optional<String> journeyDetailRef = journeyDetailRefCache.get(cacheKey,
                     () -> Optional.ofNullable(getJourneyDetailRef(journeyNumber, request))
@@ -285,7 +288,8 @@ public class NmbsRivRawDataRepository {
         return journeyRef;
     }
 
-    private CachedData<JsonNode> getJourneyDetailResponse(String journeyDetailRef, String language) {
+    // Package-private so tests can replace the call to the NMBS
+    CachedData<JsonNode> getJourneyDetailResponse(String journeyDetailRef, String language) {
         Map<String, String> params = new HashMap<>();
         params.put("id", journeyDetailRef);
         params.put("lang", language);

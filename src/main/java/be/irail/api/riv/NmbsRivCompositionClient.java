@@ -19,6 +19,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -56,7 +57,8 @@ public class NmbsRivCompositionClient {
                 log.info("Fetching composition for vehicle {} from NMBS", journey.getId());
                 Optional<JourneyWithOriginAndDestination> journeyWithOriginAndDestination = GtfsInMemoryDao.getInstance().getVehicleWithOriginAndDestination(
                         journey.getNumber(),
-                        journey.getJourneyStartDate().atStartOfDay()
+                        // The start date is known: a time at night could match the run of the day before
+                        journey.getJourneyStartDate().atTime(LocalTime.NOON)
                 );
 
                 if (journeyWithOriginAndDestination.isEmpty()) {

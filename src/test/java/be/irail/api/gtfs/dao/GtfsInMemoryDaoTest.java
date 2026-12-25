@@ -31,4 +31,22 @@ class GtfsInMemoryDaoTest {
         assertEquals(List.of(serviceDate), List.copyOf(dao.getCalendarDates(serviceId)));
         assertEquals("trip-id", dao.getTrip("trip-id").id());
     }
+
+    @Test
+    void morningLookupIsNotAnsweredWithTheRunCachedAtNight() {
+        LocalDate today = LocalDate.now();
+        GtfsInMemoryDao dao = MidnightTrainFixture.daoWithTrain538(today);
+
+        assertEquals(today.minusDays(1), dao.getStartDate(538, today.atTime(0, 30)).orElseThrow());
+        assertEquals(today, dao.getStartDate(538, today.atTime(10, 0)).orElseThrow());
+    }
+
+    @Test
+    void nightLookupIsNotAnsweredWithTheRunCachedInTheMorning() {
+        LocalDate today = LocalDate.now();
+        GtfsInMemoryDao dao = MidnightTrainFixture.daoWithTrain538(today);
+
+        assertEquals(today, dao.getStartDate(538, today.atTime(10, 0)).orElseThrow());
+        assertEquals(today.minusDays(1), dao.getStartDate(538, today.atTime(0, 30)).orElseThrow());
+    }
 }
