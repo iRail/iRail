@@ -42,7 +42,7 @@ public class GtfsInMemoryDao {
     private final ArrayListMultimap<String, StopTime> stopTimesByStopId;
     private final ArrayListMultimap<Integer, Trip> tripsByShortName;
     private final HashMap<String, Trip> tripsById;
-    private final Cache<JourneyNumberAndDate, Optional<JourneyWithOriginAndDestination>> cache = CacheBuilder.newBuilder()
+    private final Cache<JourneyCacheKey, Optional<JourneyWithOriginAndDestination>> cache = CacheBuilder.newBuilder()
             .maximumSize(2000)
             .expireAfterWrite(4, TimeUnit.HOURS)
             .build();
@@ -199,13 +199,14 @@ public class GtfsInMemoryDao {
     }
 
     public Optional<JourneyWithOriginAndDestination> getVehicleWithOriginAndDestination(int journeyNumber, LocalDateTime date) throws JourneyNotFoundException {
+        boolean considerPreviousServiceDay = shouldConsiderTrainsFromPreviousServiceDaysForQuery(date);
         try {
-            return cache.get(new JourneyNumberAndDate(journeyNumber, date.toLocalDate()), () -> {
+            return cache.get(new JourneyCacheKey(journeyNumber, date.toLocalDate(), considerPreviousServiceDay), () -> {
                 // By forcing a number to be passed, we ensure the type is stripped away
                 List<Trip> trips = getTripsByJourneyNumber(journeyNumber);
                 List<JourneyWithOriginAndDestination> matches = new ArrayList<>();
                 // TODO if a time is specified, should the time take precedence to find the correct train "right now"?
-                if (shouldConsiderTrainsFromPreviousServiceDaysForQuery(date)) {
+                if (considerPreviousServiceDay) {
                     log.debug("Considering trains from previous service days for journey {} on {}", journeyNumber, date);
                     LocalDate yesterday = date.toLocalDate().minusDays(1);
                     for (Trip trip : trips) {
@@ -391,7 +392,11 @@ public class GtfsInMemoryDao {
         return results;
     }
 
-    private record JourneyNumberAndDate(int journeyNumber, LocalDate date) {
+    /**
+     * The same train and date can resolve to yesterday's run at night and to today's run later on,
+     * so whether the previous service day was considered is part of the key.
+     */
+    private record JourneyCacheKey(int journeyNumber, LocalDate date, boolean considerPreviousServiceDay) {
     }
 
     public record CallAtStop(Route route, Trip trip, Stop platform, LocalDate startDate, StopTime stopTime,
