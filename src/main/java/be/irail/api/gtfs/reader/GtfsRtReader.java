@@ -1,5 +1,6 @@
 package be.irail.api.gtfs.reader;
 
+import be.irail.api.util.UpstreamRequest;
 import com.google.transit.realtime.GtfsRealtime.FeedMessage;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -7,7 +8,6 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
-import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -30,8 +30,6 @@ public class GtfsRtReader {
 
     /** Fallback back-off when the upstream throttles without a Retry-After header. */
     private static final long DEFAULT_BACKOFF_SECONDS = 300;
-
-    private static final String USER_AGENT = "iRail-gtfs-rt";
 
     @Value("${gtfs.rt.url:https://sncb-opendata.hafas.de/gtfs/realtime/d22ad6759ee25bg84ddb6c818g4dc4de_TC}")
     private String gtfsRtUrl;
@@ -90,10 +88,8 @@ public class GtfsRtReader {
     }
 
     private HttpRequest buildRequest() {
-        HttpRequest.Builder request = HttpRequest.newBuilder()
-                .uri(URI.create(gtfsRtUrl))
+        HttpRequest.Builder request = UpstreamRequest.newBuilder(gtfsRtUrl)
                 .timeout(Duration.ofSeconds(20))
-                .header("User-Agent", USER_AGENT)
                 .GET();
         if (apiKey != null && !apiKey.isBlank()) {
             request.header(apiKeyHeader, apiKey);

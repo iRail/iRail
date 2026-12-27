@@ -8,6 +8,7 @@ import be.irail.api.dto.result.ServiceAlertsResult;
 import be.irail.api.exception.InternalProcessingException;
 import be.irail.api.exception.upstream.UpstreamServerException;
 import be.irail.api.riv.requests.ServiceAlertsRequest;
+import be.irail.api.util.UpstreamRequest;
 import org.springframework.stereotype.Service;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
@@ -18,7 +19,6 @@ import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.DocumentBuilderFactory;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
-import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -65,8 +65,7 @@ public class NmbsRssDisturbancesClient {
         String url = "http://www.belgianrail.be/jp/sncb-nmbs-routeplanner/help.exe/"
                 + request.language().getValue().toLowerCase()
                 + "?tpl=rss_feed";
-        HttpRequest.Builder builder = HttpRequest.newBuilder()
-                .uri(URI.create(url))
+        HttpRequest.Builder builder = UpstreamRequest.newBuilder(url)
                 .header("Accept", "application/json");
         HttpRequest httpRequest = builder.build();
         String xml;

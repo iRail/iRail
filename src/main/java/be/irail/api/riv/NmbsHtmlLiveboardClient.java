@@ -9,6 +9,7 @@ import be.irail.api.exception.request.RequestOutsideTimetableRangeException;
 import be.irail.api.exception.upstream.UpstreamServerException;
 import be.irail.api.gtfs.dao.GtfsInMemoryDao;
 import be.irail.api.riv.requests.LiveboardRequest;
+import be.irail.api.util.UpstreamRequest;
 import com.google.common.cache.Cache;
 import com.google.common.cache.CacheBuilder;
 import org.jsoup.Jsoup;
@@ -20,7 +21,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
-import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -125,8 +125,7 @@ public class NmbsHtmlLiveboardClient {
         urlBuilder.deleteCharAt(urlBuilder.length() - 1);
 
         try {
-            HttpRequest httpRequest = HttpRequest.newBuilder()
-                    .uri(URI.create(urlBuilder.toString()))
+            HttpRequest httpRequest = UpstreamRequest.newBuilder(urlBuilder.toString())
                     .build();
             HttpResponse<String> response = httpClient.send(httpRequest, HttpResponse.BodyHandlers.ofString());
 

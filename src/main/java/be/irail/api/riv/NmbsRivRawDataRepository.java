@@ -18,6 +18,7 @@ import be.irail.api.riv.requests.JourneyPlanningRequest;
 import be.irail.api.riv.requests.LiveboardRequest;
 import be.irail.api.riv.requests.VehicleJourneyRequest;
 import be.irail.api.util.VehicleIdTools;
+import be.irail.api.util.UpstreamRequest;
 import com.codahale.metrics.Meter;
 import com.codahale.metrics.Timer;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -31,7 +32,6 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Repository;
 
 import java.io.IOException;
-import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -352,8 +352,7 @@ public class NmbsRivRawDataRepository {
         }
 
         try (var timer = rivHttpRequestTimer.time()) {
-            HttpRequest.Builder builder = HttpRequest.newBuilder()
-                    .uri(URI.create(url))
+            HttpRequest.Builder builder = UpstreamRequest.newBuilder(url)
                     .header("Accept", "application/json")
                     .header("x-api-key", apiKey);
 
