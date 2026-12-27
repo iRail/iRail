@@ -4,6 +4,7 @@ import be.irail.api.dto.Language;
 import be.irail.api.gtfs.reader.entities.StopTimeOverrideEntity;
 import be.irail.api.gtfs.reader.entities.TranslationEntity;
 import be.irail.api.gtfs.reader.models.*;
+import be.irail.api.util.UpstreamRequest;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.onebusaway.gtfs.impl.GtfsDaoImpl;
@@ -16,8 +17,6 @@ import org.springframework.stereotype.Component;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.net.URI;
-import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
@@ -50,8 +49,7 @@ public class GtfsReader {
         Path tempFile = null;
         try {
             tempFile = Files.createTempFile("gtfs-static", ".zip");
-            URL url = URI.create(gtfsStaticUrl).toURL();
-            try (InputStream in = url.openStream();
+            try (InputStream in = UpstreamRequest.openStream(gtfsStaticUrl);
                  OutputStream out = Files.newOutputStream(tempFile)) {
                 in.transferTo(out);
             }
