@@ -12,8 +12,8 @@ class LiveboardV1ControllerTest {
 
     @Test
     void usesHtmlOnlyOutsideTheRivWindow() {
-        assertTrue(LiveboardV1Controller.usesWebsiteAsSource(NOW.minusMinutes(31), NOW));
-        assertFalse(LiveboardV1Controller.usesWebsiteAsSource(NOW.minusMinutes(30), NOW));
+        assertTrue(LiveboardV1Controller.usesWebsiteAsSource(NOW.minusMinutes(21), NOW));
+        assertFalse(LiveboardV1Controller.usesWebsiteAsSource(NOW.minusMinutes(20), NOW));
         assertFalse(LiveboardV1Controller.usesWebsiteAsSource(NOW, NOW));
         assertFalse(LiveboardV1Controller.usesWebsiteAsSource(NOW.plusDays(3), NOW));
         assertTrue(LiveboardV1Controller.usesWebsiteAsSource(NOW.plusDays(3).plusMinutes(1), NOW));
