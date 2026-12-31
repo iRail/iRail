@@ -114,23 +114,22 @@ public class CompositionV1Controller extends V1Controller {
     }
 
     private @NonNull DataRoot getCachedData(String journeyId, LocalDate date, Language language) throws ExecutionException {
-        CompositionRequest request = new CompositionRequest(journeyId, date, language);
+        int journeyNumber = VehicleIdTools.extractTrainNumber(journeyId);
+        // Get journey type from GTFS
+        Vehicle vehicle = GtfsInMemoryDao.getInstance().getVehicle(journeyNumber, date);
+        CompositionRequest request = new CompositionRequest(journeyId, vehicle, language);
         return cache.get(request, () -> getDataRoot(request));
     }
 
     private DataRoot getDataRoot(CompositionRequest request) throws ExecutionException {
         log.debug("Fetching composition for vehicle ID: {}, date: {} from database or RIV",
-                request.journeyId(), request.date());
-        int journeyNumber = VehicleIdTools.extractTrainNumber(request.journeyId());
-
-        // Get journey type from GTFS
-        Vehicle vehicle = GtfsInMemoryDao.getInstance().getVehicle(journeyNumber, request.date);
+                request.journeyId(), request.vehicle().getJourneyStartDate());
 
         // Get composition from database
-        List<TrainComposition> compositionSegments = compositionDao.getComposition(vehicle, request.date);
+        List<TrainComposition> compositionSegments = compositionDao.getComposition(request.vehicle(), request.vehicle().getJourneyStartDate());
 
         if (compositionSegments.isEmpty()) {
-            compositionSegments = getRivComposition(request, vehicle);
+            compositionSegments = getRivComposition(request);
         } else {
             log.debug("Composition for vehicle {} found in database, {} segments", request.journeyId, compositionSegments.size());
         }
@@ -139,16 +138,16 @@ public class CompositionV1Controller extends V1Controller {
         return new VehicleCompositionV1Converter(request.language).convert(compositionSegments);
     }
 
-    private List<TrainComposition> getRivComposition(CompositionRequest request, Vehicle vehicle) throws ExecutionException {
+    private List<TrainComposition> getRivComposition(CompositionRequest request) throws ExecutionException {
         List<TrainComposition> compositionSegments;
         log.debug("Composition for vehicle {} not found in database, fetching fresh data from RIV", request.journeyId());
-        VehicleCompositionSearchResult freshData = compositionClient.getComposition(vehicle);
+        VehicleCompositionSearchResult freshData = compositionClient.getComposition(request.vehicle());
         if (freshData == null || freshData.getSegments().isEmpty()) {
-            throw new JourneyNotFoundException(request.journeyId(), request.date(), "No composition data found for vehicle.");
+            throw new JourneyNotFoundException(request.journeyId(), request.vehicle().getJourneyStartDate(), "No composition data found for vehicle.");
         }
         log.debug("Composition for vehicle {} fetched from RIV, {} segments", request.journeyId, freshData.getSegments().size());
         try {
-            compositionDao.storeComposition(vehicle, freshData);
+            compositionDao.storeComposition(request.vehicle(), freshData);
         } catch (Throwable e) {
             log.error("Failed to store composition for vehicle {}: {}", request.journeyId, e.getMessage(), e);
         }
@@ -156,6 +155,7 @@ public class CompositionV1Controller extends V1Controller {
         return compositionSegments;
     }
 
-    private record CompositionRequest(String journeyId, LocalDate date, Language language) {
+    // Key on the resolved run rather than the requested date, so yesterday's composition is not served after 04:00
+    private record CompositionRequest(String journeyId, Vehicle vehicle, Language language) {
     }
 }
