@@ -18,7 +18,7 @@ import java.util.Map;
 public final class MidnightTrainFixture {
     public static final String DESTINATION_YESTERDAY = "8892007";
     public static final String DESTINATION_TODAY = "8891009";
-    private static final String ORIGIN = "8814001";
+    public static final String ORIGIN = "8814001";
 
     private MidnightTrainFixture() {
     }

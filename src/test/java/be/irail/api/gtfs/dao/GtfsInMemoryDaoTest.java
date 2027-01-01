@@ -37,8 +37,8 @@ class GtfsInMemoryDaoTest {
         LocalDate today = LocalDate.now();
         GtfsInMemoryDao dao = MidnightTrainFixture.daoWithTrain538(today);
 
-        assertEquals(today.minusDays(1), dao.getStartDate(538, today.atTime(0, 30)).orElseThrow());
-        assertEquals(today, dao.getStartDate(538, today.atTime(10, 0)).orElseThrow());
+        assertEquals(today.minusDays(1), dao.getVehicleWithOriginAndDestination(538, today.atTime(0, 30)).orElseThrow().tripStartDate());
+        assertEquals(today, dao.getVehicleWithOriginAndDestination(538, today.atTime(10, 0)).orElseThrow().tripStartDate());
     }
 
     @Test
@@ -46,7 +46,31 @@ class GtfsInMemoryDaoTest {
         LocalDate today = LocalDate.now();
         GtfsInMemoryDao dao = MidnightTrainFixture.daoWithTrain538(today);
 
-        assertEquals(today, dao.getStartDate(538, today.atTime(10, 0)).orElseThrow());
-        assertEquals(today.minusDays(1), dao.getStartDate(538, today.atTime(0, 30)).orElseThrow());
+        assertEquals(today, dao.getVehicleWithOriginAndDestination(538, today.atTime(10, 0)).orElseThrow().tripStartDate());
+        assertEquals(today.minusDays(1), dao.getVehicleWithOriginAndDestination(538, today.atTime(0, 30)).orElseThrow().tripStartDate());
+    }
+
+    @Test
+    void boardEntryAfterMidnightTomorrowBelongsToTodaysRun() {
+        LocalDate today = LocalDate.now();
+        GtfsInMemoryDao dao = MidnightTrainFixture.daoWithTrain538(today);
+
+        assertEquals(today, dao.getStartDate(538, today.plusDays(1).atTime(0, 30)).orElseThrow());
+    }
+
+    @Test
+    void boardEntryAfterTheArrivalOfYesterdaysRunBelongsToToday() {
+        LocalDate today = LocalDate.now();
+        GtfsInMemoryDao dao = MidnightTrainFixture.daoWithTrain538(today);
+
+        assertEquals(today, dao.getStartDate(538, today.atTime(2, 0)).orElseThrow());
+    }
+
+    @Test
+    void boardEntryAtTheArrivalTimeBelongsToYesterdaysRun() {
+        LocalDate today = LocalDate.now();
+        GtfsInMemoryDao dao = MidnightTrainFixture.daoWithTrain538(today);
+
+        assertEquals(today.minusDays(1), dao.getStartDate(538, today.atTime(0, 40)).orElseThrow());
     }
 }

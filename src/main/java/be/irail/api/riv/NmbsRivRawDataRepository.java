@@ -131,7 +131,9 @@ public class NmbsRivRawDataRepository {
             String language = request.language() != null ? request.language().name() : "en";
             int journeyNumber = VehicleIdTools.extractTrainNumber(request.vehicleId());
             // At night, a request for today can be about a train which left yesterday
-            LocalDate journeyStartDate = GtfsInMemoryDao.getInstance().getStartDate(journeyNumber, request.dateTime())
+            LocalDate journeyStartDate = GtfsInMemoryDao.getInstance()
+                    .getVehicleWithOriginAndDestination(journeyNumber, request.dateTime())
+                    .map(JourneyWithOriginAndDestination::tripStartDate)
                     .orElse(request.dateTime().toLocalDate());
             var cacheKey = new JourneyDetailRefKey(journeyNumber, journeyStartDate);
 

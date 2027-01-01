@@ -193,9 +193,25 @@ public class GtfsInMemoryDao {
         return activeStopTimes;
     }
 
+    /**
+     * @param plannedDateTime the planned time at one of the train's stops
+     */
     public Optional<LocalDate> getStartDate(int journeyNumber, LocalDateTime plannedDateTime) throws JourneyNotFoundException {
-        Optional<JourneyWithOriginAndDestination> journey = getVehicleWithOriginAndDestination(journeyNumber, plannedDateTime);
-        return journey.map(JourneyWithOriginAndDestination::tripStartDate);
+        LocalDate previousDay = plannedDateTime.toLocalDate().minusDays(1);
+        boolean belongsToPreviousDay = getTripsByJourneyNumber(journeyNumber).stream().anyMatch(trip -> {
+            if (!calendarDatesByServiceId.get(trip.serviceId()).contains(previousDay)) {
+                return false;
+            }
+            List<StopTime> stopTimes = stopTimesByTripId.get(trip.id());
+            if (stopTimes.isEmpty()) {
+                return false;
+            }
+            return !stopTimes.getLast().getArrivalTime(previousDay).isBefore(plannedDateTime);
+        });
+        LocalDate startDate = belongsToPreviousDay ? previousDay : plannedDateTime.toLocalDate();
+        // Noon, because at night the lookup can answer with the run of the day before
+        return getVehicleWithOriginAndDestination(journeyNumber, startDate.atTime(LocalTime.NOON))
+                .map(JourneyWithOriginAndDestination::tripStartDate);
     }
 
     public Optional<JourneyWithOriginAndDestination> getVehicleWithOriginAndDestination(int journeyNumber, LocalDateTime date) throws JourneyNotFoundException {
