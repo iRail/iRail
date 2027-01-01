@@ -10,6 +10,7 @@ import be.irail.api.exception.IrailHttpException;
 import be.irail.api.exception.notfound.JourneyNotFoundException;
 import be.irail.api.exception.upstream.UpstreamServerException;
 import be.irail.api.gtfs.dao.GtfsInMemoryDao;
+import be.irail.api.gtfs.reader.models.Stop;
 import be.irail.api.riv.requests.LiveboardRequest;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.apache.logging.log4j.LogManager;
@@ -18,6 +19,7 @@ import org.springframework.stereotype.Service;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
@@ -144,8 +146,8 @@ public class NmbsRivLiveboardClient {
         }
         Vehicle vehicle = Vehicle.fromTypeAndNumber(commercialType, journeyNumber, journeyStartDate);
 
-        String directionUic = getDirectionUicCode(entry, isArrivalBoard, plannedDateTime);
-        Station directionDbStation = stationsDao.getStationFromId(directionUic);
+        String directionUic = getDirectionUicCode(entry, isArrivalBoard, journeyStartDate);
+        Station directionDbStation = directionUic == null ? null : stationsDao.getStationFromId(directionUic);
         if (directionDbStation == null) {
             log.error("Unknown station " + directionUic + " " + entry.get("DestinationNl"));
             return null;
@@ -199,21 +201,22 @@ public class NmbsRivLiveboardClient {
         return entry.has("CommercialType") && "SERV".equals(entry.get("CommercialType").asText());
     }
 
-    private String getDirectionUicCode(JsonNode entry, boolean isArrivalBoard, LocalDateTime plannedDateTime) {
+    private String getDirectionUicCode(JsonNode entry, boolean isArrivalBoard, LocalDate journeyStartDate) {
         String key = isArrivalBoard ? "Origin1UicCode" : "Destination1UicCode";
-        if (entry.has(key)) {
+        if (entry.hasNonNull(key)) {
             return entry.get(key).asText();
         }
 
+        // The start date is known: a time at night could match the run of the day before
         Optional<JourneyWithOriginAndDestination> gtfsJourney = GtfsInMemoryDao.getInstance().getVehicleWithOriginAndDestination(
                 entry.get("TrainNumber").asInt(),
-                plannedDateTime
+                journeyStartDate.atTime(LocalTime.NOON)
         );
 
         if (gtfsJourney.isPresent()) {
-            return isArrivalBoard ? gtfsJourney.get().getOriginStopId() : gtfsJourney.get().getDestinationStopId();
+            String stopId = isArrivalBoard ? gtfsJourney.get().getOriginStopId() : gtfsJourney.get().getDestinationStopId();
+            return Stop.getHafasId(stopId);
         }
-        // TODO what are the consequences here?
         return null;
     }
 
